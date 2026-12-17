@@ -3,6 +3,7 @@ mod animation;
 mod engine;
 mod entity;
 mod input_generator;
+mod neuron;
 mod serialization;
 
 use std::env;
