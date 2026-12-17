@@ -3,7 +3,7 @@ mod animation;
 mod engine;
 mod entity;
 mod input_generator;
-mod neuron;
+mod n_network;
 mod serialization;
 
 use std::env;
@@ -352,7 +352,7 @@ async fn main() {
             main_play(replay_path, UserInputGenerator {}).await;
         }
         "ai" => {
-            main_play(replay_path, AIInputGenerator {}).await;
+            main_play(replay_path, AIInputGenerator::new()).await;
         }
         _ => panic!("Unknown option."),
     }
@@ -471,7 +471,18 @@ async fn main_play<I: InputGenerator>(replay_path: &str, input_generator: I) {
             speed: engine.gladiator.speed,
             direction_angle: engine.gladiator.direction_angle,
             position: engine.gladiator.position,
-            closest_enemy_positions: Vec::new(), // TODO - real positions
+            closest_enemy_positions: vec![
+                Vec2::ZERO,
+                Vec2::ZERO,
+                Vec2::ZERO,
+                Vec2::ZERO,
+                Vec2::ZERO,
+                Vec2::ZERO,
+                Vec2::ZERO,
+                Vec2::ZERO,
+                Vec2::ZERO,
+                Vec2::ZERO,
+            ], // TODO - real positions
         });
 
         while lag >= SEC_PER_UPDATE {

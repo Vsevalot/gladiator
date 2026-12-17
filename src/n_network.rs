@@ -30,6 +30,12 @@ impl<const INPUTS_N: usize> Neuron<INPUTS_N> {
     }
 }
 
+// TODO:
+//
+// difficult, possible solutions:
+// 1. specific fields for each layer
+// 2. everything to vec
+
 pub struct Layer<const NEURONS_N: usize, const INPUTS_N: usize> {
     pub neurons: [Neuron<INPUTS_N>; NEURONS_N],
 }
@@ -50,5 +56,26 @@ impl<const NEURONS_N: usize, const INPUTS_N: usize> Layer<NEURONS_N, INPUTS_N> {
             out[i] = n.forward(input);
         }
         return out;
+    }
+}
+
+pub struct Network {
+    inp_layer: Layer<27, 27>,
+    hid_layer: Layer<50, 27>,
+    out_layer: Layer<7, 50>,
+}
+
+impl Network {
+    pub fn new_default_random() -> Self {
+        return Self {
+            inp_layer: Layer::new_default_random(),
+            hid_layer: Layer::new_default_random(),
+            out_layer: Layer::new_default_random(),
+        };
+    }
+    pub fn forward(&self, inputs: [f32; 27]) -> [f32; 7] {
+        return self
+            .out_layer
+            .forward(self.hid_layer.forward(self.inp_layer.forward(inputs)));
     }
 }

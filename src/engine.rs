@@ -7,6 +7,7 @@ use macroquad::prelude::*;
 const MAX_ROTATION_SPEED: f32 = 0.01;
 const MIN_ROTATION_SPEED: f32 = 0.001;
 
+#[derive(Debug)]
 pub enum InputEvent {
     MoveUp,
     MoveDown,
