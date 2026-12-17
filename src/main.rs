@@ -1,6 +1,8 @@
+mod ai;
 mod animation;
 mod engine;
 mod entity;
+mod input_generator;
 mod serialization;
 
 use std::env;
@@ -18,8 +20,10 @@ const SEC_PER_UPDATE: f64 = 0.01;
 use std::{collections::HashMap, f32::consts::PI, rc::Rc};
 
 use crate::{
+    ai::AIInputGenerator,
     animation::ProtoAnimation,
     entity::FootstepTracker,
+    input_generator::{InputDecisionContext, InputGenerator},
     serialization::{MyDeserialize, MySerialize},
 };
 
@@ -245,30 +249,34 @@ fn make_zombies() -> Vec<Entity> {
     ];
 }
 
-fn collect_inputs() -> Vec<InputEvent> {
-    let mut inputs = vec![];
-    if is_key_down(KeyCode::W) {
-        inputs.push(InputEvent::MoveUp);
+struct UserInputGenerator {}
+
+impl InputGenerator for UserInputGenerator {
+    fn get_inputs(&self, _: &InputDecisionContext) -> Vec<InputEvent> {
+        let mut inputs = vec![];
+        if is_key_down(KeyCode::W) {
+            inputs.push(InputEvent::MoveUp);
+        }
+        if is_key_down(KeyCode::S) {
+            inputs.push(InputEvent::MoveDown);
+        }
+        if is_key_down(KeyCode::A) {
+            inputs.push(InputEvent::MoveLeft);
+        }
+        if is_key_down(KeyCode::D) {
+            inputs.push(InputEvent::MoveRight);
+        }
+        if is_key_down(KeyCode::Left) {
+            inputs.push(InputEvent::RotateLeft);
+        }
+        if is_key_down(KeyCode::Right) {
+            inputs.push(InputEvent::RotateRight);
+        }
+        if is_key_pressed(KeyCode::Space) {
+            inputs.push(InputEvent::Attack);
+        }
+        return inputs;
     }
-    if is_key_down(KeyCode::S) {
-        inputs.push(InputEvent::MoveDown);
-    }
-    if is_key_down(KeyCode::A) {
-        inputs.push(InputEvent::MoveLeft);
-    }
-    if is_key_down(KeyCode::D) {
-        inputs.push(InputEvent::MoveRight);
-    }
-    if is_key_down(KeyCode::Left) {
-        inputs.push(InputEvent::RotateLeft);
-    }
-    if is_key_down(KeyCode::Right) {
-        inputs.push(InputEvent::RotateRight);
-    }
-    if is_key_pressed(KeyCode::Space) {
-        inputs.push(InputEvent::Attack);
-    }
-    return inputs;
 }
 
 struct AnimationPack {
@@ -314,7 +322,6 @@ async fn init_animations(engine: &Engine) -> AnimationPack {
 
 fn animations_tick(animations: &mut AnimationPack, engine: &Engine) {
     for entity in engine.get_entities() {
-
         if entity.is_attacking() {
             let attack_animation = animations.attack_animations.get_mut(&entity.id).unwrap();
             attack_animation.tick();
@@ -341,7 +348,10 @@ async fn main() {
             main_replay(replay_path).await;
         }
         "play" => {
-            main_play(replay_path).await;
+            main_play(replay_path, UserInputGenerator {}).await;
+        }
+        "ai" => {
+            main_play(replay_path, AIInputGenerator {}).await;
         }
         _ => panic!("Unknown option."),
     }
@@ -411,7 +421,7 @@ async fn main_replay(replay_path: &str) {
     }
 }
 
-async fn main_play(replay_path: &str) {
+async fn main_play<I: InputGenerator>(replay_path: &str, input_generator: I) {
     let field = Field {
         width: screen_width(),
         height: screen_height(),
@@ -454,7 +464,14 @@ async fn main_play(replay_path: &str) {
             break;
         }
 
-        let inputs = collect_inputs();
+        let inputs = input_generator.get_inputs(&InputDecisionContext {
+            hp: engine.gladiator.hp,
+            stamina: engine.gladiator.stamina,
+            speed: engine.gladiator.speed,
+            direction_angle: engine.gladiator.direction_angle,
+            position: engine.gladiator.position,
+            closest_enemy_positions: Vec::new(), // TODO - real positions
+        });
 
         while lag >= SEC_PER_UPDATE {
             engine.process_inputs(&inputs);
