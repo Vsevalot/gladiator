@@ -19,12 +19,24 @@ pub enum InputEvent {
 }
 
 #[derive(Debug)]
+pub enum ScoreEvent {
+    TickPassed,
+    DamageTaken(f32),
+    DamageDealt(f32),
+    ZombieKilled,
+    Died,
+}
+
+#[derive(Debug)]
 pub struct Engine {
     pub gladiator: Entity,
     pub zombies: Vec<Entity>,
     pub field: Field,
     pub game_ended: bool,
     pub global_tick: u32,
+
+    score: f32,
+    score_events: Vec<ScoreEvent>,
 }
 
 impl Engine {
@@ -54,6 +66,8 @@ impl Engine {
             field: field,
             game_ended: false,
             global_tick: 0,
+            score: 0.0,
+            score_events: Vec::new(),
         };
         return engine;
     }
@@ -134,12 +148,18 @@ impl Engine {
     }
 
     fn remove_dead_zombies(&mut self) {
+        let was = self.zombies.len();
+
         self.zombies = self
             .zombies
             .clone()
             .into_iter()
             .filter(|z| z.hp > 0.0)
             .collect();
+
+        for _ in 0..was - self.zombies.len() {
+            self.score_events.push(ScoreEvent::ZombieKilled);
+        }
     }
 
     fn move_entitites(&mut self) {
@@ -168,6 +188,7 @@ impl Engine {
     }
 
     fn apply_damage(&mut self) {
+        let gladiator_id = self.gladiator.id;
         let mut entities = std::iter::once(&mut self.gladiator)
             .chain(self.zombies.iter_mut())
             .collect::<Vec<&mut Entity>>();
@@ -189,15 +210,39 @@ impl Engine {
                 }
 
                 if entities[i].weapon_intersects_with(entities[k]) {
-                    entities[k].hp -= entities[i].weapon.damage;
+                    let dmg = entities[i].weapon.damage;
+                    entities[k].hp -= dmg;
                     entities[i].weapon.register_hit(hit_id);
+
+                    if entities[k].id == gladiator_id {
+                        self.score_events.push(ScoreEvent::DamageTaken(dmg));
+                    } else if entities[i].id == gladiator_id {
+                        self.score_events.push(ScoreEvent::DamageDealt(dmg));
+                    }
                 }
             }
         }
     }
 
+    pub fn get_score(&self) -> f32 {
+        return self.score;
+    }
+
     fn end_game(&mut self) {
         self.game_ended = true;
+    }
+
+    fn process_score_events(&mut self) {
+        for e in self.score_events.iter() {
+            self.score += match e {
+                ScoreEvent::TickPassed => 1.0,
+                ScoreEvent::DamageTaken(d) => -20.0 * d,
+                ScoreEvent::DamageDealt(d) => 10.0 * d,
+                ScoreEvent::ZombieKilled => 500.0,
+                ScoreEvent::Died => -10000.0,
+            }
+        }
+        self.score_events.clear();
     }
 
     pub fn tick(&mut self) {
@@ -220,9 +265,13 @@ impl Engine {
             entity.tick(self.global_tick);
         }
 
+        self.score_events.push(ScoreEvent::TickPassed);
+
         if self.gladiator.hp < 0.0 {
+            self.score_events.push(ScoreEvent::Died);
             self.end_game()
         }
+        self.process_score_events();
     }
 
     pub fn get_entities(&self) -> Vec<&Entity> {
@@ -239,6 +288,7 @@ impl MySerialize for Engine {
         self.field.serialize(buffer);
         self.game_ended.serialize(buffer);
         self.global_tick.serialize(buffer);
+        self.score.serialize(buffer);
     }
 }
 
@@ -251,6 +301,8 @@ impl MyDeserialize for Engine {
             field: Field::deserialize(buffer, cursor)?,
             game_ended: bool::deserialize(buffer, cursor)?,
             global_tick: u32::deserialize(buffer, cursor)?,
+            score: f32::deserialize(buffer, cursor)?,
+            score_events: Vec::new(),
         })
     }
 }

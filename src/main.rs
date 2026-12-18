@@ -58,7 +58,7 @@ impl MyDeserialize for Field {
     }
 }
 
-fn draw_interface(hp: f32, stamina: f32) {
+fn draw_interface(hp: f32, stamina: f32, score: f32) {
     draw_rectangle(10.0, 10.0, 300.0, 100.0, GRAY);
     draw_text(format!("HP: {}", hp), 20.0, 30.0, 20.0, BLACK);
     draw_text(format!("Stamina: {}", stamina), 20.0, 45.0, 20.0, BLACK);
@@ -70,6 +70,7 @@ fn draw_interface(hp: f32, stamina: f32) {
         BLACK,
     );
     draw_text(format!("FPS: {}", get_fps()), 20.0, 60.0, 20.0, BLACK);
+    draw_text(format!("Score: {}", score), 20.0, 75.0, 20.0, BLACK);
 }
 
 fn draw_all(engine: &Engine, animations: &mut AnimationPack) {
@@ -89,7 +90,11 @@ fn draw_all(engine: &Engine, animations: &mut AnimationPack) {
         );
     }
 
-    draw_interface(engine.gladiator.hp, engine.gladiator.stamina);
+    draw_interface(
+        engine.gladiator.hp,
+        engine.gladiator.stamina,
+        engine.get_score(),
+    );
 }
 
 fn draw_entity(
@@ -486,9 +491,9 @@ async fn main_play<I: InputGenerator>(replay_path: &str, input_generator: I) {
             lag -= SEC_PER_UPDATE;
         }
 
-        if engine.game_ended {
-            break;
-        }
+        // if engine.game_ended {
+        //     break;
+        // }
 
         // Drawing
         draw_all(&engine, &mut animations);

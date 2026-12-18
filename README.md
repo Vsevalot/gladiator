@@ -18,6 +18,7 @@ simulation:
 - make zombies attack from farrer distance than hit
 - blood and corpses =)
 - sector tracing -> for model input
+- score events don't use vec
 
 
 training framework:
@@ -29,8 +30,8 @@ training framework:
 
 AI:
 + simple network
-- fix input positions
-- score
++ fix input positions
++ score
 - better activation functions
 - evolution
 ```
