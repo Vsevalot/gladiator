@@ -25,6 +25,11 @@ impl InputGenerator for AIInputGenerator {
         input[5] = ctx.position.x;
         input[6] = ctx.position.y;
         for i in 0..10 {
+            if i >= ctx.closest_enemy_positions.len() {
+                input[7 + i * 2] = 0.0;
+                input[7 + i * 2 + 1] = 0.0;
+                continue;
+            }
             input[7 + i * 2] = ctx.closest_enemy_positions[i].x;
             input[7 + i * 2 + 1] = ctx.closest_enemy_positions[i].y;
         }

@@ -9,6 +9,7 @@ mod serialization;
 use std::env;
 use std::fs::{read, File};
 use std::io::{BufWriter, Write};
+use std::ops::Sub;
 
 use animation::Animation;
 use engine::{Engine, InputEvent};
@@ -163,7 +164,7 @@ fn draw_steps(field: &Field, global_tick: u32, footstep_tracker: &mut FootstepTr
                 g: (1.0),
                 b: (1.0),
                 a: (1.0
-                    - (global_tick - step.created_at_tick) as f32
+                    - (global_tick.saturating_sub(step.created_at_tick)) as f32
                         / footstep_tracker.footstep_lifetime as f32)
                     - 0.5,
             },
@@ -460,6 +461,7 @@ async fn main_play<I: InputGenerator>(replay_path: &str, input_generator: I) {
                 make_zombies(),
                 field.clone(),
             );
+            animations = init_animations(&engine).await;
         }
         if is_key_down(KeyCode::Q) {
             break;
@@ -471,18 +473,7 @@ async fn main_play<I: InputGenerator>(replay_path: &str, input_generator: I) {
             speed: engine.gladiator.speed,
             direction_angle: engine.gladiator.direction_angle,
             position: engine.gladiator.position,
-            closest_enemy_positions: vec![
-                Vec2::ZERO,
-                Vec2::ZERO,
-                Vec2::ZERO,
-                Vec2::ZERO,
-                Vec2::ZERO,
-                Vec2::ZERO,
-                Vec2::ZERO,
-                Vec2::ZERO,
-                Vec2::ZERO,
-                Vec2::ZERO,
-            ], // TODO - real positions
+            closest_enemy_positions: engine.get_closest_zombies(10),
         });
 
         while lag >= SEC_PER_UPDATE {
@@ -493,6 +484,10 @@ async fn main_play<I: InputGenerator>(replay_path: &str, input_generator: I) {
             animations_tick(&mut animations, &engine);
 
             lag -= SEC_PER_UPDATE;
+        }
+
+        if engine.game_ended {
+            break;
         }
 
         // Drawing

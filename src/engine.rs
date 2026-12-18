@@ -96,6 +96,17 @@ impl Engine {
         }
     }
 
+    pub fn get_closest_zombies(&self, top: usize) -> Vec<Vec2> {
+        let mut distances: Vec<Vec2> = self
+            .zombies
+            .iter()
+            .map(|z| z.position - self.gladiator.position)
+            .collect();
+
+        distances.sort_by(|a, b| b.length().total_cmp(&a.length()));
+        return distances.into_iter().take(top).collect();
+    }
+
     pub fn set_zombie_speed(&mut self) {
         for zombie in &mut self.zombies.iter_mut() {
             let mut angle_to_target = zombie
