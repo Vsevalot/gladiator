@@ -25,13 +25,17 @@ training framework:
 + input abstraction
 + save session as file
 + replay session from file
-- headless sessions
-- start many sessions, view scores
++ headless sessions
++ start many sessions, view scores
 
 AI:
 + simple network
 + fix input positions
 + score
++ evolution
 - better activation functions
-- evolution
+- parallel execution
+- dashboard
+- save networks
+- pick network on --ai start
 ```
