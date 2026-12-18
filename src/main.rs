@@ -250,7 +250,7 @@ async fn load_attack_animations() -> ProtoAnimationPack {
 
 fn make_zombies() -> Vec<Entity> {
     return vec![
-        Entity::make_zombie(2, Vec2 { x: 200.0, y: 100.0 }),
+        Entity::make_zombie(2, Vec2 { x: 50.0, y: 50.0 }),
         Entity::make_zombie(3, Vec2 { x: 350.0, y: 150.0 }),
         Entity::make_zombie(4, Vec2 { x: 500.0, y: 300.0 }),
     ];
@@ -444,7 +444,7 @@ async fn main_play<I: InputGenerator>(replay_path: &str, input_generator: I) {
     };
 
     let mut engine = Engine::new(
-        Entity::make_gladiator(Vec2 { x: 50.0, y: 50.0 }),
+        Entity::make_gladiator(Vec2 { x: 250.0, y: 200.0 }),
         make_zombies(),
         field.clone(),
     );
@@ -532,7 +532,7 @@ fn play(network: Network) -> f32 {
         height: screen_height(),
     };
     let mut engine = Engine::new(
-        Entity::make_gladiator(Vec2 { x: 50.0, y: 50.0 }),
+        Entity::make_gladiator(Vec2 { x: 250.0, y: 200.0 }),
         make_zombies(),
         field.clone(),
     );
@@ -555,13 +555,16 @@ fn play(network: Network) -> f32 {
 
 async fn main_evolve(top_n: usize, children_n: usize, power: f32, replay_path: &str) {
     let mut rounds = 0;
+    let mut best_score = -1000000.0;
     println!("Starting for {:?}", top_n * children_n);
     let mut networks = Vec::<Network>::new();
     for _ in 0..top_n * children_n {
         networks.push(Network::new_default_random());
     }
 
-    while rounds < 10 {
+    let mut de_best = networks[0];
+
+    while rounds < 100 {
         let mut scores = Vec::<f32>::new();
         for i in 0..networks.len() {
             let score = play(networks[i]);
@@ -577,6 +580,10 @@ async fn main_evolve(top_n: usize, children_n: usize, power: f32, replay_path: &
                 children_networks.push(networks[score_indexes[i]].mutate(power));
             }
         }
+        if scores[score_indexes[0]] > best_score {
+            de_best = networks[score_indexes[0]];
+            best_score = scores[score_indexes[0]];
+        }
         networks = children_networks;
 
         println!(
@@ -586,11 +593,5 @@ async fn main_evolve(top_n: usize, children_n: usize, power: f32, replay_path: &
         rounds += 1;
     }
 
-    main_play(
-        replay_path,
-        AIInputGenerator {
-            network: networks[0],
-        },
-    )
-    .await;
+    main_play(replay_path, AIInputGenerator { network: de_best }).await;
 }
