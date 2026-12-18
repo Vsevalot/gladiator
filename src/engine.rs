@@ -235,7 +235,7 @@ impl Engine {
     fn process_score_events(&mut self) {
         for e in self.score_events.iter() {
             self.score += match e {
-                ScoreEvent::TickPassed => 1.0,
+                ScoreEvent::TickPassed => -1.0,
                 ScoreEvent::DamageTaken(d) => -20.0 * d,
                 ScoreEvent::DamageDealt(d) => 10.0 * d,
                 ScoreEvent::ZombieKilled => 500.0,
@@ -269,6 +269,10 @@ impl Engine {
 
         if self.gladiator.hp < 0.0 {
             self.score_events.push(ScoreEvent::Died);
+            self.end_game()
+        }
+
+        if self.zombies.is_empty() {
             self.end_game()
         }
         self.process_score_events();

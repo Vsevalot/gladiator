@@ -3,15 +3,7 @@ use crate::input_generator::{InputDecisionContext, InputGenerator};
 use crate::n_network::Network;
 
 pub struct AIInputGenerator {
-    network: Network,
-}
-
-impl AIInputGenerator {
-    pub fn new() -> Self {
-        Self {
-            network: Network::new_default_random(),
-        }
-    }
+    pub network: Network,
 }
 
 impl InputGenerator for AIInputGenerator {
@@ -35,7 +27,6 @@ impl InputGenerator for AIInputGenerator {
         }
 
         let out = self.network.forward(input);
-        println!("{:?}", out);
         let mut v: Vec<InputEvent> = vec![];
         for (i, e) in vec![
             InputEvent::MoveUp,
@@ -53,7 +44,6 @@ impl InputGenerator for AIInputGenerator {
                 v.push(e);
             }
         }
-        println!("{:?}", v);
         return v;
     }
 }

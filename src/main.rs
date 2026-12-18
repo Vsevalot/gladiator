@@ -9,7 +9,6 @@ mod serialization;
 use std::env;
 use std::fs::{read, File};
 use std::io::{BufWriter, Write};
-use std::ops::Sub;
 
 use animation::Animation;
 use engine::{Engine, InputEvent};
@@ -21,6 +20,7 @@ const SEC_PER_UPDATE: f64 = 0.01;
 
 use std::{collections::HashMap, f32::consts::PI, rc::Rc};
 
+use crate::n_network::Network;
 use crate::{
     ai::AIInputGenerator,
     animation::ProtoAnimation,
@@ -358,7 +358,16 @@ async fn main() {
             main_play(replay_path, UserInputGenerator {}).await;
         }
         "ai" => {
-            main_play(replay_path, AIInputGenerator::new()).await;
+            main_play(
+                replay_path,
+                AIInputGenerator {
+                    network: Network::new_default_random(),
+                },
+            )
+            .await;
+        }
+        "evolve" => {
+            main_evolve(10, 5, 0.2, replay_path).await;
         }
         _ => panic!("Unknown option."),
     }
@@ -515,4 +524,73 @@ async fn main_play<I: InputGenerator>(replay_path: &str, input_generator: I) {
 
     writer.write_all(&replay).unwrap();
     writer.flush().unwrap();
+}
+
+fn play(network: Network) -> f32 {
+    let field = Field {
+        width: screen_width(),
+        height: screen_height(),
+    };
+    let mut engine = Engine::new(
+        Entity::make_gladiator(Vec2 { x: 50.0, y: 50.0 }),
+        make_zombies(),
+        field.clone(),
+    );
+    let input_generator = AIInputGenerator { network };
+
+    while !engine.game_ended && engine.global_tick < 3000 {
+        let inputs = input_generator.get_inputs(&InputDecisionContext {
+            hp: engine.gladiator.hp,
+            stamina: engine.gladiator.stamina,
+            speed: engine.gladiator.speed,
+            direction_angle: engine.gladiator.direction_angle,
+            position: engine.gladiator.position,
+            closest_enemy_positions: engine.get_closest_zombies(10),
+        });
+        engine.process_inputs(&inputs);
+        engine.tick();
+    }
+    return engine.get_score();
+}
+
+async fn main_evolve(top_n: usize, children_n: usize, power: f32, replay_path: &str) {
+    let mut rounds = 0;
+    println!("Starting for {:?}", top_n * children_n);
+    let mut networks = Vec::<Network>::new();
+    for _ in 0..top_n * children_n {
+        networks.push(Network::new_default_random());
+    }
+
+    while rounds < 10 {
+        let mut scores = Vec::<f32>::new();
+        for i in 0..networks.len() {
+            let score = play(networks[i]);
+            println!("Network {:?} got score {:?}", i, score);
+            scores.push(score);
+        }
+        let mut score_indexes: Vec<usize> = (0..scores.len()).collect();
+        score_indexes.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]));
+
+        let mut children_networks = Vec::<Network>::new();
+        for i in 0..top_n {
+            for _ in 0..children_n {
+                children_networks.push(networks[score_indexes[i]].mutate(power));
+            }
+        }
+        networks = children_networks;
+
+        println!(
+            "\n\n Round {:?} best score of generation: {:?} \n\n",
+            rounds, scores[score_indexes[0]]
+        );
+        rounds += 1;
+    }
+
+    main_play(
+        replay_path,
+        AIInputGenerator {
+            network: networks[0],
+        },
+    )
+    .await;
 }
