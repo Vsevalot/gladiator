@@ -471,7 +471,7 @@ async fn main_play<I: InputGenerator>(replay_path: &str, input_generator: I) {
 
         if is_key_down(KeyCode::R) {
             engine = Engine::new(
-                Entity::make_gladiator(Vec2 { x: 50.0, y: 50.0 }),
+                Entity::make_gladiator(Vec2 { x: 250.0, y: 200.0 }),
                 make_zombies(),
                 field.clone(),
             );
@@ -564,7 +564,7 @@ async fn main_evolve(top_n: usize, children_n: usize, power: f32, replay_path: &
 
     let mut de_best = networks[0];
 
-    while rounds < 100 {
+    while rounds < 15 {
         let mut scores = Vec::<f32>::new();
         for i in 0..networks.len() {
             let score = play(networks[i]);
