@@ -7,6 +7,7 @@ mod n_network;
 mod serialization;
 
 use std::env;
+use std::thread;
 use std::fs::{read, File};
 use std::io::{BufWriter, Write};
 
@@ -526,11 +527,7 @@ async fn main_play<I: InputGenerator>(replay_path: &str, input_generator: I) {
     writer.flush().unwrap();
 }
 
-fn play(network: Network) -> f32 {
-    let field = Field {
-        width: screen_width(),
-        height: screen_height(),
-    };
+fn play(network: Network, field: Field) -> f32 {
     let mut engine = Engine::new(
         Entity::make_gladiator(Vec2 { x: 250.0, y: 200.0 }),
         make_zombies(),
@@ -562,15 +559,33 @@ async fn main_evolve(top_n: usize, children_n: usize, power: f32, replay_path: &
         networks.push(Network::new_default_random());
     }
 
+    let field = Field {
+        width: screen_width(),
+        height: screen_height(),
+    };
+
     let mut de_best = networks[0];
 
     while rounds < 15 {
-        let mut scores = Vec::<f32>::new();
+        let mut threads = Vec::new();
         for i in 0..networks.len() {
-            let score = play(networks[i]);
-            println!("Network {:?} got score {:?}", i, score);
-            scores.push(score);
+            let n_c = networks[i].clone();
+            let f_c = field.clone();
+
+            let th = thread::Builder::new().name(format!("thread{:}", i)).spawn(move || {
+                return play(n_c, f_c);
+            }).unwrap();
+            threads.push(th);
         }
+
+        let mut scores = Vec::<f32>::new();
+
+        for t in threads {
+            let r = t.join();
+            scores.push(r.unwrap());
+            
+        }
+
         let mut score_indexes: Vec<usize> = (0..scores.len()).collect();
         score_indexes.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]));
 
@@ -587,7 +602,7 @@ async fn main_evolve(top_n: usize, children_n: usize, power: f32, replay_path: &
         networks = children_networks;
 
         println!(
-            "\n\n Round {:?} best score of generation: {:?} \n\n",
+            "Round {:?} best score of generation: {:?} \n\n",
             rounds, scores[score_indexes[0]]
         );
         rounds += 1;
