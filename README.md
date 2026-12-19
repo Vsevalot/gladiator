@@ -17,8 +17,9 @@ simulation:
 + use rust enums to present weapon state
 - make zombies attack from farrer distance than hit
 - blood and corpses =)
-- sector tracing -> for model input
 - score events don't use vec
+- serialization use Write/Read traits
+- replay selection, custom filenames
 
 
 training framework:
@@ -27,15 +28,15 @@ training framework:
 + replay session from file
 + headless sessions
 + start many sessions, view scores
+- main_evolve to training room tick()
+- save best networks
+- dashboards
 
 AI:
 + simple network
 + fix input positions
 + score
 + evolution
++ parallel execution
 - better activation functions
-- parallel execution
-- dashboard
-- save networks
-- pick network on --ai start
 ```

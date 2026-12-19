@@ -6,20 +6,18 @@ mod input_generator;
 mod n_network;
 mod serialization;
 
-use std::env;
-use std::fs::{read, File};
-use std::io::{BufWriter, Write};
 use std::thread;
 
 use animation::Animation;
 use engine::{Engine, InputEvent};
 use entity::{Entity, ID, TICKS_PER_FRAME};
 use macroquad::prelude::*;
-use macroquad::ui::{hash, root_ui, widgets};
+use macroquad::ui::{hash, root_ui};
 
 pub const SPEED_TO_ANIMATE_WALK: f32 = 0.3;
-const SEC_PER_UPDATE: f64 = 0.01;
+const SEC_PER_UPDATE: Duration = Duration::from_millis(10);
 
+use std::time::{Duration, SystemTime};
 use std::{collections::HashMap, f32::consts::PI, rc::Rc};
 
 use crate::n_network::Network;
@@ -31,10 +29,11 @@ use crate::{
     serialization::{MyDeserialize, MySerialize},
 };
 
+#[derive(Clone)]
 struct ProtoAnimationPack {
     gladiator_attack: ProtoAnimation,
     gladiator_walk: ProtoAnimation,
-    gladiator_step_texture: Rc<Texture2D>,
+    step_texture: Rc<Texture2D>,
     zombie: ProtoAnimation,
 }
 
@@ -187,7 +186,7 @@ fn draw_steps(field: &Field, global_tick: u32, footstep_tracker: &mut FootstepTr
     }
 }
 
-async fn load_attack_animations() -> ProtoAnimationPack {
+async fn load_proto_animation_pack() -> ProtoAnimationPack {
     let gladiator_walk_texture = Rc::new(
         load_texture("assets/textures/real/gladiator_walking.png")
             .await
@@ -242,12 +241,16 @@ async fn load_attack_animations() -> ProtoAnimationPack {
             texture: gladiator_attack_texture,
             frames: attack_vec,
         },
-        gladiator_step_texture: gladiator_step_texture,
+        step_texture: gladiator_step_texture,
         zombie: ProtoAnimation {
             texture: zombie_texture,
             frames: zombie_vec,
         },
     };
+}
+
+fn make_gladiator() -> Entity {
+    return Entity::make_gladiator(Vec2 { x: 250.0, y: 200.0 });
 }
 
 fn make_zombies() -> Vec<Entity> {
@@ -294,31 +297,30 @@ struct AnimationPack {
     footstep_trackers: HashMap<ID, FootstepTracker>,
 }
 
-async fn init_animations(engine: &Engine) -> AnimationPack {
-    let annimation_pack = load_attack_animations().await;
-
+fn init_animations(engine: &Engine, proto_animation_pack: &ProtoAnimationPack) -> AnimationPack {
     let mut attack_animations = HashMap::<ID, Animation>::new();
     attack_animations.insert(
         engine.gladiator.id,
-        Animation::new(annimation_pack.gladiator_attack),
+        Animation::new(proto_animation_pack.gladiator_attack.clone()),
     );
     let mut walk_animations = HashMap::<ID, Animation>::new();
     walk_animations.insert(
         engine.gladiator.id,
-        Animation::new(annimation_pack.gladiator_walk),
+        Animation::new(proto_animation_pack.gladiator_walk.clone()),
     );
     let mut footstep_trackers = HashMap::<ID, FootstepTracker>::new();
     footstep_trackers.insert(
         engine.gladiator.id,
-        FootstepTracker::new(annimation_pack.gladiator_step_texture.clone()),
+        FootstepTracker::new(proto_animation_pack.step_texture.clone()),
     );
 
-    for id in 2..5 {
-        attack_animations.insert(id, Animation::new(annimation_pack.zombie.clone()));
-        walk_animations.insert(id, Animation::new(annimation_pack.zombie.clone()));
+    for z in engine.zombies.iter() {
+        let id = z.id;
+        attack_animations.insert(id, Animation::new(proto_animation_pack.zombie.clone()));
+        walk_animations.insert(id, Animation::new(proto_animation_pack.zombie.clone()));
         footstep_trackers.insert(
             id,
-            FootstepTracker::new(annimation_pack.gladiator_step_texture.clone()),
+            FootstepTracker::new(proto_animation_pack.step_texture.clone()),
         );
     }
 
@@ -356,116 +358,146 @@ enum ProgState {
 #[macroquad::main("Gladiator")]
 async fn main() {
     let replay_path = "replay.bin";
-    let mut current_state = ProgState::Menu;
-    let mut game_state = GameState::new().await;
-    let user_ig = UserInputGenerator {};
+    let mut current_prog_state = ProgState::Menu;
+    let mut training_room_state = TrainingRoomState::new();
+
+    let field = Field {
+        width: screen_width(),
+        height: screen_height(),
+    };
+    let proto_ap = load_proto_animation_pack().await;
+
+    // todo: this is tmp
+    let engine = Engine::new(make_gladiator(), make_zombies(), field.clone());
+    let ac = RealAnimantionComponent::new(proto_ap.clone(), &engine);
+    let mut game_state = GameSession::new(engine, UserInputGenerator {}, ac, ReplayType::None);
 
     loop {
-        match current_state {
+        match current_prog_state {
             ProgState::Menu => {
                 clear_background(WHITE);
                 root_ui().group(hash!(), vec2(70.0, 100.0), |ui| {
                     ui.label(None, "Menu");
 
                     if ui.button(None, "Play") {
-                        current_state = ProgState::Play;
+                        let engine = Engine::new(make_gladiator(), make_zombies(), field.clone());
+                        let ac = RealAnimantionComponent::new(proto_ap.clone(), &engine);
+                        game_state = GameSession::new(
+                            engine,
+                            UserInputGenerator {},
+                            ac,
+                            ReplayType::RecordTo(replay_path.to_string()),
+                        );
+                        current_prog_state = ProgState::Play;
+                    }
+                    if ui.button(None, "Replay") {
+                        let engine = Engine::new(make_gladiator(), make_zombies(), field.clone());
+                        let ac = RealAnimantionComponent::new(proto_ap.clone(), &engine);
+                        game_state = GameSession::new(
+                            engine,
+                            UserInputGenerator {},
+                            ac,
+                            ReplayType::ReplayFrom(replay_path.to_string()),
+                        );
+                        current_prog_state = ProgState::Replay;
                     }
                 });
             }
             ProgState::Play => {
-                if let Some(_) = game_state.tick(&user_ig).await {
-                    game_state = GameState::new().await;
-                    current_state = ProgState::Menu;
+                if is_key_down(KeyCode::R) {
+                    game_state.reset();
+                    continue;
+                }
+                if is_key_down(KeyCode::Q) {
+                    current_prog_state = ProgState::Menu;
+                    continue;
+                }
+                if root_ui().button(Some(vec2(20.0, 60.0)), "Main Menu") {
+                    current_prog_state = ProgState::Menu;
+                    continue;
+                }
+                if let Some(_) = game_state.tick() {
+                    current_prog_state = ProgState::Menu;
                 }
             }
-            ProgState::Replay => {}
-            ProgState::Evolve => {}
+            ProgState::Replay => {
+                if is_key_down(KeyCode::Q) {
+                    current_prog_state = ProgState::Menu;
+                    continue;
+                }
+                if root_ui().button(Some(vec2(20.0, 60.0)), "Main Menu") {
+                    current_prog_state = ProgState::Menu;
+                    continue;
+                }
+                if let Some(_) = game_state.tick() {
+                    current_prog_state = ProgState::Menu;
+                }
+            }
+            ProgState::Evolve => {
+                if is_key_down(KeyCode::Q) {
+                    current_prog_state = ProgState::Menu;
+                    continue;
+                }
+                if root_ui().button(Some(vec2(20.0, 60.0)), "Main Menu") {
+                    current_prog_state = ProgState::Menu;
+                    continue;
+                }
+                training_room_state.tick().await;
+            }
         }
         next_frame().await;
     }
 }
 
-// #[macroquad::main("Gladiator")]
-// async fn main() {
-//     let args: Vec<String> = env::args().collect();
-//
-//     let mode = &args[1];
-//     let replay_path = "replay.bin";
-//     match mode.as_str() {
-//         "replay" => {
-//             main_replay(replay_path).await;
-//         }
-//         "play" => {
-//             main_play(replay_path, UserInputGenerator {}).await;
-//         }
-//         "ai" => {
-//             main_play(
-//                 replay_path,
-//                 AIInputGenerator {
-//                     network: Network::new_default_random(),
-//                 },
-//             )
-//             .await;
-//         }
-//         "evolve" => {
-//             main_evolve(10, 5, 0.2, replay_path).await;
-//         }
-//         _ => panic!("Unknown option."),
-//     }
-// }
-//
+struct TrainingRoomState {}
+impl TrainingRoomState {
+    fn new() -> Self {
+        return Self {};
+    }
+    async fn tick(&mut self) {
+        main_evolve(10, 5, 0.2).await;
+        todo!();
+    }
+}
 
-async fn main_replay(replay_path: &str) {
-    let field = Field {
-        width: screen_width(),
-        height: screen_height(),
-    };
+trait AnimantionComponent {
+    fn tick(&mut self, engine: &Engine);
+    fn draw(&mut self, engine: &Engine);
+    fn reset(&mut self, engine: &Engine);
+}
 
-    let mut engine = Engine::new(
-        Entity::make_gladiator(Vec2 { x: 50.0, y: 50.0 }),
-        make_zombies(),
-        field.clone(),
-    );
+struct RealAnimantionComponent {
+    proto_animation_pack: ProtoAnimationPack,
+    animations: AnimationPack,
+    entities_positions: HashMap<u32, Vec2>,
+}
 
-    let mut animations = init_animations(&engine).await;
+impl RealAnimantionComponent {
+    fn new(proto_animation_pack: ProtoAnimationPack, engine: &Engine) -> Self {
+        let animations = init_animations(&engine, &proto_animation_pack);
+        let mut entities_positions = HashMap::<u32, Vec2>::new();
+        for entity in engine.get_entities() {
+            entities_positions.insert(entity.id, entity.position);
+        }
+        return Self {
+            proto_animation_pack: proto_animation_pack,
+            animations: animations,
+            entities_positions: entities_positions,
+        };
+    }
+}
 
-    let mut entities_positions = HashMap::<u32, Vec2>::new();
-    for entity in engine.get_entities() {
-        entities_positions.insert(entity.id, entity.position);
+impl AnimantionComponent for RealAnimantionComponent {
+    fn tick(&mut self, engine: &Engine) {
+        animations_tick(&mut self.animations, engine);
     }
 
-    let mut previous = macroquad::time::get_time();
-    let mut lag = 0.0;
+    fn draw(&mut self, engine: &Engine) {
+        draw_all(engine, &mut self.animations);
 
-    let replay: Vec<u8> = read(replay_path).unwrap();
-    let mut cursor: usize = 0;
-
-    loop {
-        let current = macroquad::time::get_time();
-        let elapsed = current - previous;
-        previous = current;
-        lag += elapsed;
-
-        if is_key_down(KeyCode::Q) {
-            break;
-        }
-
-        while lag >= SEC_PER_UPDATE {
-            engine = Engine::deserialize(&replay, &mut cursor).unwrap();
-            animations_tick(&mut animations, &engine);
-
-            lag -= SEC_PER_UPDATE;
-        }
-        if engine.game_ended {
-            break;
-        }
-
-        // Drawing
-        draw_all(&engine, &mut animations);
-
-        for (id, previous_position) in entities_positions.iter_mut() {
-            let footstep_tracker = animations.footstep_trackers.get_mut(id).unwrap(); // TODO: unite
-                                                                                      // footstep_tracker and previous_position?
+        for (id, previous_position) in self.entities_positions.iter_mut() {
+            let footstep_tracker = self.animations.footstep_trackers.get_mut(id).unwrap(); // TODO: unite
+                                                                                           // footstep_tracker and previous_position?
             let entity = engine.get_entity(*id);
 
             if let Some(ref e) = entity {
@@ -474,79 +506,83 @@ async fn main_replay(replay_path: &str) {
                 *previous_position = e.position;
             }
         }
-
-        next_frame().await
     }
+    fn reset(&mut self, engine: &Engine) {
+        self.animations = init_animations(engine, &self.proto_animation_pack);
+    }
+}
+
+struct EmptyAnimationComponent {}
+impl AnimantionComponent for EmptyAnimationComponent {
+    fn tick(&mut self, _: &Engine) {}
+    fn draw(&mut self, _: &Engine) {}
+    fn reset(&mut self, _: &Engine) {}
 }
 
 struct PlayResult {
     score: f32,
 }
 
-struct GameState {
-    field: Field,
-    engine: Engine,
-    animations: AnimationPack,
-    entities_positions: HashMap<u32, Vec2>,
-    replay: Vec<u8>,
-
-    t_lag: f64,
-    t_previous: f64,
+enum ReplayType {
+    // TODO: use io Read/Write objects
+    RecordTo(String),
+    ReplayFrom(String),
+    None,
 }
 
-impl GameState {
-    async fn new() -> Self {
-        let field = Field {
-            width: screen_width(),
-            height: screen_height(),
-        };
-        let engine = Engine::new(
-            Entity::make_gladiator(Vec2 { x: 250.0, y: 200.0 }),
-            make_zombies(),
-            field.clone(),
-        );
-        let animations = init_animations(&engine).await;
+struct GameSession<I: InputGenerator, A: AnimantionComponent> {
+    engine: Engine,
+    input_generator: I,
 
-        let mut entities_positions = HashMap::<u32, Vec2>::new();
-        for entity in engine.get_entities() {
-            entities_positions.insert(entity.id, entity.position);
-        }
+    replay_type: ReplayType,
+    // TODO: deserialize use io::Write trait
+    replay_buff: Vec<u8>,
+    replay_cursor: usize,
 
+    animation_component: A,
+
+    t_lag: Duration,
+    t_previous: Option<SystemTime>,
+}
+
+impl<I: InputGenerator, A: AnimantionComponent> GameSession<I, A> {
+    fn new(
+        engine: Engine,
+        input_generator: I,
+        animation_component: A,
+        replay_type: ReplayType,
+    ) -> Self {
         return Self {
-            field: field,
             engine: engine,
-            animations: animations,
-            entities_positions: entities_positions,
-            replay: Vec::<u8>::new(),
+            input_generator: input_generator,
+            animation_component: animation_component,
 
-            t_lag: 0.0,
-            t_previous: 0.0,
+            replay_type: replay_type,
+            // TODO: replay buffer has to be initialized in advance, better to have reader / writer
+            // in the enum directly
+            replay_buff: Vec::<u8>::new(),
+            replay_cursor: 0,
+
+            t_lag: Duration::new(0, 0),
+            t_previous: None,
         };
     }
-    async fn tick<I: InputGenerator>(&mut self, input_generator: &I) -> Option<PlayResult> {
-        if self.t_previous == 0.0 {
-            self.t_previous = macroquad::time::get_time();
+
+    fn reset(&mut self) {
+        self.engine = Engine::new(make_gladiator(), make_zombies(), self.engine.field.clone());
+        self.animation_component.reset(&self.engine);
+    }
+
+    fn tick(&mut self) -> Option<PlayResult> {
+        let t_current = SystemTime::now();
+        let mut t_elapsed = Duration::new(0, 0);
+        if let Some(t_prev) = self.t_previous {
+            t_elapsed = t_current.duration_since(t_prev).unwrap_or_default();
         }
-        let t_current = macroquad::time::get_time();
-        let t_elapsed = t_current - self.t_previous;
-        self.t_previous = t_current;
+        self.t_previous = Some(t_current);
         self.t_lag += t_elapsed;
 
-        if is_key_down(KeyCode::R) {
-            self.engine = Engine::new(
-                Entity::make_gladiator(Vec2 { x: 250.0, y: 200.0 }),
-                make_zombies(),
-                self.field.clone(),
-            );
-            self.animations = init_animations(&self.engine).await;
-        }
-        if is_key_down(KeyCode::Q) {
-            return Some(PlayResult {
-                score: self.engine.get_score(),
-            });
-        }
-
-        let inputs = input_generator.get_inputs(&InputDecisionContext {
+        let inputs = self.input_generator.get_inputs(&InputDecisionContext {
             hp: self.engine.gladiator.hp,
             stamina: self.engine.gladiator.stamina,
             speed: self.engine.gladiator.speed,
@@ -556,14 +592,27 @@ impl GameState {
         });
 
         while self.t_lag >= SEC_PER_UPDATE {
-            self.engine.process_inputs(&inputs);
-            self.engine.tick();
-            self.engine.serialize(&mut self.replay);
+            match self.replay_type {
+                ReplayType::None => {
+                    self.engine.process_inputs(&inputs);
+                    self.engine.tick();
+                }
+                ReplayType::RecordTo(_) => {
+                    self.engine.process_inputs(&inputs);
+                    self.engine.tick();
+                    self.engine.serialize(&mut self.replay_buff);
+                }
+                ReplayType::ReplayFrom(_) => {
+                    self.engine =
+                        Engine::deserialize(&self.replay_buff, &mut self.replay_cursor).unwrap();
+                }
+            }
 
-            animations_tick(&mut self.animations, &self.engine);
-
+            self.animation_component.tick(&self.engine);
             self.t_lag -= SEC_PER_UPDATE;
         }
+
+        self.animation_component.draw(&self.engine);
 
         if self.engine.game_ended {
             return Some(PlayResult {
@@ -571,55 +620,21 @@ impl GameState {
             });
         }
 
-        // Drawing
-        draw_all(&self.engine, &mut self.animations);
-
-        if root_ui().button(Some(vec2(20.0, 60.0)), "Main Menu") {
-            return Some(PlayResult {
-                score: self.engine.get_score(),
-            });
-        }
-
-        for (id, previous_position) in self.entities_positions.iter_mut() {
-            let footstep_tracker = self.animations.footstep_trackers.get_mut(id).unwrap(); // TODO: unite
-                                                                                           // footstep_tracker and previous_position?
-            let entity = self.engine.get_entity(*id);
-
-            if let Some(ref e) = entity {
-                let distance_travelled = (e.position - *previous_position).length();
-                footstep_tracker.add_movement(distance_travelled, e.position, e.direction_angle);
-                *previous_position = e.position;
-            }
-        }
-
         return None;
     }
-}
-
-fn play(network: Network, field: Field) -> f32 {
-    let mut engine = Engine::new(
-        Entity::make_gladiator(Vec2 { x: 250.0, y: 200.0 }),
-        make_zombies(),
-        field.clone(),
-    );
-    let input_generator = AIInputGenerator { network };
-
-    while !engine.game_ended && engine.global_tick < 3000 {
-        let inputs = input_generator.get_inputs(&InputDecisionContext {
-            hp: engine.gladiator.hp,
-            stamina: engine.gladiator.stamina,
-            speed: engine.gladiator.speed,
-            direction_angle: engine.gladiator.direction_angle,
-            position: engine.gladiator.position,
-            closest_enemy_positions: engine.get_closest_zombies(10),
-        });
-        engine.process_inputs(&inputs);
-        engine.tick();
+    fn run_until_complete(&mut self) -> PlayResult {
+        loop {
+            if let Some(res) = self.tick() {
+                return res;
+            }
+        }
     }
-    return engine.get_score();
 }
 
-async fn main_evolve(top_n: usize, children_n: usize, power: f32, replay_path: &str) {
+// TODO: move to training room state tick
+// main thread will draw histograms and other graphics, while
+// compositor thread will spawn worker threads running simulations
+async fn main_evolve(top_n: usize, children_n: usize, power: f32) {
     let mut rounds = 0;
     let mut best_score = -1000000.0;
     println!("Starting for {:?}", top_n * children_n);
@@ -644,7 +659,13 @@ async fn main_evolve(top_n: usize, children_n: usize, power: f32, replay_path: &
             let th = thread::Builder::new()
                 .name(format!("thread{:}", i))
                 .spawn(move || {
-                    return play(n_c, f_c);
+                    let mut game_state = GameSession::new(
+                        Engine::new(make_gladiator(), make_zombies(), f_c),
+                        AIInputGenerator { network: n_c },
+                        EmptyAnimationComponent {},
+                        ReplayType::None,
+                    );
+                    return game_state.run_until_complete();
                 })
                 .unwrap();
             threads.push(th);
@@ -654,7 +675,7 @@ async fn main_evolve(top_n: usize, children_n: usize, power: f32, replay_path: &
 
         for t in threads {
             let r = t.join();
-            scores.push(r.unwrap());
+            scores.push(r.unwrap().score);
         }
 
         let mut score_indexes: Vec<usize> = (0..scores.len()).collect();
@@ -678,6 +699,4 @@ async fn main_evolve(top_n: usize, children_n: usize, power: f32, replay_path: &
         );
         rounds += 1;
     }
-
-    // main_play(replay_path, AIInputGenerator { network: de_best }).await;
 }
