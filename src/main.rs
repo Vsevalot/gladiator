@@ -7,15 +7,15 @@ mod n_network;
 mod serialization;
 
 use std::env;
-use std::thread;
 use std::fs::{read, File};
 use std::io::{BufWriter, Write};
+use std::thread;
 
 use animation::Animation;
 use engine::{Engine, InputEvent};
 use entity::{Entity, ID, TICKS_PER_FRAME};
 use macroquad::prelude::*;
-use macroquad::ui::{widgets, root_ui, hash};
+use macroquad::ui::{hash, root_ui, widgets};
 
 pub const SPEED_TO_ANIMATE_WALK: f32 = 0.3;
 const SEC_PER_UPDATE: f64 = 0.01;
@@ -358,9 +358,9 @@ async fn main() {
     let replay_path = "replay.bin";
     let mut current_state = ProgState::Menu;
     let mut game_state = GameState::new().await;
-    let user_ig = UserInputGenerator{};
+    let user_ig = UserInputGenerator {};
 
-    loop{
+    loop {
         match current_state {
             ProgState::Menu => {
                 clear_background(WHITE);
@@ -377,9 +377,9 @@ async fn main() {
                     game_state = GameState::new().await;
                     current_state = ProgState::Menu;
                 }
-            },
-            ProgState::Replay => {},
-            ProgState::Evolve => {},
+            }
+            ProgState::Replay => {}
+            ProgState::Evolve => {}
         }
         next_frame().await;
     }
@@ -479,12 +479,10 @@ async fn main_replay(replay_path: &str) {
     }
 }
 
-
 struct PlayResult {
     score: f32,
 }
 
-// Keeps 
 struct GameState {
     field: Field,
     engine: Engine,
@@ -494,9 +492,7 @@ struct GameState {
 
     t_lag: f64,
     t_previous: f64,
-    
 }
-
 
 impl GameState {
     async fn new() -> Self {
@@ -516,7 +512,7 @@ impl GameState {
             entities_positions.insert(entity.id, entity.position);
         }
 
-        return Self{
+        return Self {
             field: field,
             engine: engine,
             animations: animations,
@@ -525,8 +521,7 @@ impl GameState {
 
             t_lag: 0.0,
             t_previous: 0.0,
-        }
-
+        };
     }
     async fn tick<I: InputGenerator>(&mut self, input_generator: &I) -> Option<PlayResult> {
         if self.t_previous == 0.0 {
@@ -546,7 +541,9 @@ impl GameState {
             self.animations = init_animations(&self.engine).await;
         }
         if is_key_down(KeyCode::Q) {
-            return Some(PlayResult{score: self.engine.get_score()});
+            return Some(PlayResult {
+                score: self.engine.get_score(),
+            });
         }
 
         let inputs = input_generator.get_inputs(&InputDecisionContext {
@@ -569,19 +566,23 @@ impl GameState {
         }
 
         if self.engine.game_ended {
-            return Some(PlayResult{score: self.engine.get_score()});
+            return Some(PlayResult {
+                score: self.engine.get_score(),
+            });
         }
 
         // Drawing
         draw_all(&self.engine, &mut self.animations);
 
         if root_ui().button(Some(vec2(20.0, 60.0)), "Main Menu") {
-            return Some(PlayResult{score: self.engine.get_score()});
+            return Some(PlayResult {
+                score: self.engine.get_score(),
+            });
         }
 
         for (id, previous_position) in self.entities_positions.iter_mut() {
             let footstep_tracker = self.animations.footstep_trackers.get_mut(id).unwrap(); // TODO: unite
-                                                                                      // footstep_tracker and previous_position?
+                                                                                           // footstep_tracker and previous_position?
             let entity = self.engine.get_entity(*id);
 
             if let Some(ref e) = entity {
@@ -594,7 +595,6 @@ impl GameState {
         return None;
     }
 }
-
 
 fn play(network: Network, field: Field) -> f32 {
     let mut engine = Engine::new(
@@ -641,9 +641,12 @@ async fn main_evolve(top_n: usize, children_n: usize, power: f32, replay_path: &
             let n_c = networks[i].clone();
             let f_c = field.clone();
 
-            let th = thread::Builder::new().name(format!("thread{:}", i)).spawn(move || {
-                return play(n_c, f_c);
-            }).unwrap();
+            let th = thread::Builder::new()
+                .name(format!("thread{:}", i))
+                .spawn(move || {
+                    return play(n_c, f_c);
+                })
+                .unwrap();
             threads.push(th);
         }
 
@@ -652,7 +655,6 @@ async fn main_evolve(top_n: usize, children_n: usize, power: f32, replay_path: &
         for t in threads {
             let r = t.join();
             scores.push(r.unwrap());
-            
         }
 
         let mut score_indexes: Vec<usize> = (0..scores.len()).collect();
