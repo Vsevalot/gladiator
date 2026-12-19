@@ -15,6 +15,7 @@ use animation::Animation;
 use engine::{Engine, InputEvent};
 use entity::{Entity, ID, TICKS_PER_FRAME};
 use macroquad::prelude::*;
+use macroquad::ui::{widgets, root_ui, hash};
 
 pub const SPEED_TO_ANIMATE_WALK: f32 = 0.3;
 const SEC_PER_UPDATE: f64 = 0.01;
@@ -345,34 +346,74 @@ fn animations_tick(animations: &mut AnimationPack, engine: &Engine) {
     }
 }
 
+enum ProgState {
+    Menu,
+    Play,
+    Replay,
+    Evolve,
+}
+
 #[macroquad::main("Gladiator")]
 async fn main() {
-    let args: Vec<String> = env::args().collect();
-
-    let mode = &args[1];
     let replay_path = "replay.bin";
-    match mode.as_str() {
-        "replay" => {
-            main_replay(replay_path).await;
+    let mut current_state = ProgState::Menu;
+    let mut game_state = GameState::new().await;
+    let user_ig = UserInputGenerator{};
+
+    loop{
+        match current_state {
+            ProgState::Menu => {
+                clear_background(WHITE);
+                root_ui().group(hash!(), vec2(70.0, 100.0), |ui| {
+                    ui.label(None, "Menu");
+
+                    if ui.button(None, "Play") {
+                        current_state = ProgState::Play;
+                    }
+                });
+            }
+            ProgState::Play => {
+                if let Some(_) = game_state.tick(&user_ig).await {
+                    game_state = GameState::new().await;
+                    current_state = ProgState::Menu;
+                }
+            },
+            ProgState::Replay => {},
+            ProgState::Evolve => {},
         }
-        "play" => {
-            main_play(replay_path, UserInputGenerator {}).await;
-        }
-        "ai" => {
-            main_play(
-                replay_path,
-                AIInputGenerator {
-                    network: Network::new_default_random(),
-                },
-            )
-            .await;
-        }
-        "evolve" => {
-            main_evolve(10, 5, 0.2, replay_path).await;
-        }
-        _ => panic!("Unknown option."),
+        next_frame().await;
     }
 }
+
+// #[macroquad::main("Gladiator")]
+// async fn main() {
+//     let args: Vec<String> = env::args().collect();
+//
+//     let mode = &args[1];
+//     let replay_path = "replay.bin";
+//     match mode.as_str() {
+//         "replay" => {
+//             main_replay(replay_path).await;
+//         }
+//         "play" => {
+//             main_play(replay_path, UserInputGenerator {}).await;
+//         }
+//         "ai" => {
+//             main_play(
+//                 replay_path,
+//                 AIInputGenerator {
+//                     network: Network::new_default_random(),
+//                 },
+//             )
+//             .await;
+//         }
+//         "evolve" => {
+//             main_evolve(10, 5, 0.2, replay_path).await;
+//         }
+//         _ => panic!("Unknown option."),
+//     }
+// }
+//
 
 async fn main_replay(replay_path: &str) {
     let field = Field {
@@ -438,80 +479,110 @@ async fn main_replay(replay_path: &str) {
     }
 }
 
-async fn main_play<I: InputGenerator>(replay_path: &str, input_generator: I) {
-    let field = Field {
-        width: screen_width(),
-        height: screen_height(),
-    };
 
-    let mut engine = Engine::new(
-        Entity::make_gladiator(Vec2 { x: 250.0, y: 200.0 }),
-        make_zombies(),
-        field.clone(),
-    );
+struct PlayResult {
+    score: f32,
+}
 
-    let mut animations = init_animations(&engine).await;
+// Keeps 
+struct GameState {
+    field: Field,
+    engine: Engine,
+    animations: AnimationPack,
+    entities_positions: HashMap<u32, Vec2>,
+    replay: Vec<u8>,
 
-    let mut entities_positions = HashMap::<u32, Vec2>::new();
-    for entity in engine.get_entities() {
-        entities_positions.insert(entity.id, entity.position);
+    t_lag: f64,
+    t_previous: f64,
+    
+}
+
+
+impl GameState {
+    async fn new() -> Self {
+        let field = Field {
+            width: screen_width(),
+            height: screen_height(),
+        };
+        let engine = Engine::new(
+            Entity::make_gladiator(Vec2 { x: 250.0, y: 200.0 }),
+            make_zombies(),
+            field.clone(),
+        );
+        let animations = init_animations(&engine).await;
+
+        let mut entities_positions = HashMap::<u32, Vec2>::new();
+        for entity in engine.get_entities() {
+            entities_positions.insert(entity.id, entity.position);
+        }
+
+        return Self{
+            field: field,
+            engine: engine,
+            animations: animations,
+            entities_positions: entities_positions,
+            replay: Vec::<u8>::new(),
+
+            t_lag: 0.0,
+            t_previous: 0.0,
+        }
+
     }
-
-    let mut previous = macroquad::time::get_time();
-    let mut lag = 0.0;
-
-    let file = File::create(replay_path).unwrap();
-    let mut writer = BufWriter::new(file);
-    let mut replay = Vec::<u8>::new();
-
-    loop {
-        let current = macroquad::time::get_time();
-        let elapsed = current - previous;
-        previous = current;
-        lag += elapsed;
+    async fn tick<I: InputGenerator>(&mut self, input_generator: &I) -> Option<PlayResult> {
+        if self.t_previous == 0.0 {
+            self.t_previous = macroquad::time::get_time();
+        }
+        let t_current = macroquad::time::get_time();
+        let t_elapsed = t_current - self.t_previous;
+        self.t_previous = t_current;
+        self.t_lag += t_elapsed;
 
         if is_key_down(KeyCode::R) {
-            engine = Engine::new(
+            self.engine = Engine::new(
                 Entity::make_gladiator(Vec2 { x: 250.0, y: 200.0 }),
                 make_zombies(),
-                field.clone(),
+                self.field.clone(),
             );
-            animations = init_animations(&engine).await;
+            self.animations = init_animations(&self.engine).await;
         }
         if is_key_down(KeyCode::Q) {
-            break;
+            return Some(PlayResult{score: self.engine.get_score()});
         }
 
         let inputs = input_generator.get_inputs(&InputDecisionContext {
-            hp: engine.gladiator.hp,
-            stamina: engine.gladiator.stamina,
-            speed: engine.gladiator.speed,
-            direction_angle: engine.gladiator.direction_angle,
-            position: engine.gladiator.position,
-            closest_enemy_positions: engine.get_closest_zombies(10),
+            hp: self.engine.gladiator.hp,
+            stamina: self.engine.gladiator.stamina,
+            speed: self.engine.gladiator.speed,
+            direction_angle: self.engine.gladiator.direction_angle,
+            position: self.engine.gladiator.position,
+            closest_enemy_positions: self.engine.get_closest_zombies(10),
         });
 
-        while lag >= SEC_PER_UPDATE {
-            engine.process_inputs(&inputs);
-            engine.tick();
-            engine.serialize(&mut replay);
+        while self.t_lag >= SEC_PER_UPDATE {
+            self.engine.process_inputs(&inputs);
+            self.engine.tick();
+            self.engine.serialize(&mut self.replay);
 
-            animations_tick(&mut animations, &engine);
+            animations_tick(&mut self.animations, &self.engine);
 
-            lag -= SEC_PER_UPDATE;
+            self.t_lag -= SEC_PER_UPDATE;
         }
 
-        // if engine.game_ended {
-        //     break;
-        // }
+        if self.engine.game_ended {
+            return Some(PlayResult{score: self.engine.get_score()});
+        }
 
         // Drawing
-        draw_all(&engine, &mut animations);
+        draw_all(&self.engine, &mut self.animations);
 
-        for (id, previous_position) in entities_positions.iter_mut() {
-            let footstep_tracker = animations.footstep_trackers.get_mut(id).unwrap(); // TODO: unite
+        if root_ui().button(Some(vec2(20.0, 60.0)), "Main Menu") {
+            return Some(PlayResult{score: self.engine.get_score()});
+        }
+
+        for (id, previous_position) in self.entities_positions.iter_mut() {
+            let footstep_tracker = self.animations.footstep_trackers.get_mut(id).unwrap(); // TODO: unite
                                                                                       // footstep_tracker and previous_position?
-            let entity = engine.get_entity(*id);
+            let entity = self.engine.get_entity(*id);
 
             if let Some(ref e) = entity {
                 let distance_travelled = (e.position - *previous_position).length();
@@ -520,12 +591,10 @@ async fn main_play<I: InputGenerator>(replay_path: &str, input_generator: I) {
             }
         }
 
-        next_frame().await
+        return None;
     }
-
-    writer.write_all(&replay).unwrap();
-    writer.flush().unwrap();
 }
+
 
 fn play(network: Network, field: Field) -> f32 {
     let mut engine = Engine::new(
@@ -608,5 +677,5 @@ async fn main_evolve(top_n: usize, children_n: usize, power: f32, replay_path: &
         rounds += 1;
     }
 
-    main_play(replay_path, AIInputGenerator { network: de_best }).await;
+    // main_play(replay_path, AIInputGenerator { network: de_best }).await;
 }
