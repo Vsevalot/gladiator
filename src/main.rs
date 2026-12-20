@@ -8,14 +8,14 @@ mod serialization;
 
 use std::fs::{read, File};
 use std::io::{BufWriter, Write};
-use std::thread;
+use std::thread::{self, JoinHandle};
 
 use engine::{Engine, InputEvent};
 use entity::Entity;
 use macroquad::prelude::*;
 use macroquad::ui::{hash, root_ui};
 
-const SEC_PER_UPDATE: Duration = Duration::from_millis(10);
+const TIME_PER_UPDATE: Duration = Duration::from_millis(10);
 
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
@@ -204,17 +204,6 @@ async fn main() {
     }
 }
 
-struct TrainingRoomState {}
-impl TrainingRoomState {
-    fn new() -> Self {
-        return Self {};
-    }
-    fn tick(&mut self) {
-        main_training(10, 5, 0.2);
-        todo!();
-    }
-}
-
 trait AnimantionComponent {
     fn tick(&mut self, engine: &Engine);
     fn draw(&mut self, engine: &Engine);
@@ -347,7 +336,7 @@ impl<I: InputGenerator, A: AnimantionComponent> GameSession<I, A> {
             closest_enemy_positions: self.engine.get_closest_zombies(10),
         });
 
-        while self.t_lag >= SEC_PER_UPDATE {
+        loop {
             match self.replay {
                 Replay::None => {
                     self.engine.process_inputs(&inputs);
@@ -364,7 +353,12 @@ impl<I: InputGenerator, A: AnimantionComponent> GameSession<I, A> {
             }
 
             self.animation_component.tick(&self.engine);
-            self.t_lag -= SEC_PER_UPDATE;
+
+            if self.t_lag < TIME_PER_UPDATE {
+                break;
+            } else {
+                self.t_lag -= TIME_PER_UPDATE;
+            }
         }
 
         self.animation_component.draw(&self.engine);
@@ -386,26 +380,74 @@ impl<I: InputGenerator, A: AnimantionComponent> GameSession<I, A> {
     }
 }
 
-// TODO: move to training room state tick
-// main thread will draw histograms and other graphics, while
-// compositor thread will spawn worker threads running simulations
-fn main_training(top_n: usize, children_n: usize, power: f32) {
+struct TrainingSession {
+    thread_handle: Option<JoinHandle<()>>,
+}
+impl TrainingSession {
+    fn new() -> Self {
+        return Self {
+            thread_handle: None,
+        };
+    }
+    fn start(&mut self) {
+        let field = Field {
+            width: screen_width(),
+            height: screen_height(),
+        };
+        self.thread_handle = Some(thread::spawn(move || {
+            training_session_main_thread(10, 5, 0.2, field)
+        }));
+    }
+}
+
+struct TrainingRoomState {
+    active_training_session: Option<TrainingSession>,
+}
+impl TrainingRoomState {
+    fn new() -> Self {
+        return Self {
+            active_training_session: None,
+        };
+    }
+    fn tick(&mut self) {
+        // process input - if "start training" button is pressed,
+        // then create a new training session, use data from it to
+        // draw graphics.
+        //
+        // other inputs ... stop training?
+        //
+        clear_background(WHITE);
+        if root_ui().button(Some(vec2(520.0, 160.0)), "Start training") {
+            if self.active_training_session.is_none() {
+                let mut new_session = TrainingSession::new();
+                new_session.start();
+                self.active_training_session = Some(new_session);
+            }
+        }
+
+        draw_rectangle(10.0, 10.0, 300.0, 100.0, GRAY);
+        draw_text(
+            format!("Session active: {}", self.active_training_session.is_some()),
+            20.0,
+            30.0,
+            20.0,
+            BLACK,
+        );
+    }
+}
+
+fn training_session_main_thread(top_n: usize, children_n: usize, power: f32, field: Field) {
     let mut rounds = 0;
     let mut best_score = -1000000.0;
-    println!("Starting for {:?}", top_n * children_n);
+    info!("Starting for {:?}", top_n * children_n);
     let mut networks = Vec::<Network>::new();
     for _ in 0..top_n * children_n {
         networks.push(Network::new_default_random());
     }
 
-    let field = Field {
-        width: screen_width(),
-        height: screen_height(),
-    };
-
     let mut de_best = networks[0];
 
-    while rounds < 15 {
+    while rounds < 10 {
         let mut threads = Vec::new();
         for i in 0..networks.len() {
             let n_c = networks[i].clone();
@@ -448,7 +490,7 @@ fn main_training(top_n: usize, children_n: usize, power: f32) {
         }
         networks = children_networks;
 
-        println!(
+        info!(
             "Round {:?} best score of generation: {:?} \n\n",
             rounds, scores[score_indexes[0]]
         );
