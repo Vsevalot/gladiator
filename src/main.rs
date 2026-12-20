@@ -6,6 +6,8 @@ mod input_generator;
 mod n_network;
 mod serialization;
 
+use std::fs::{read, File};
+use std::io::{BufWriter, Write};
 use std::thread;
 
 use animation::Animation;
@@ -358,6 +360,7 @@ enum ProgState {
 #[macroquad::main("Gladiator")]
 async fn main() {
     let replay_path = "replay.bin";
+
     let mut current_prog_state = ProgState::Menu;
     let mut training_room_state = TrainingRoomState::new();
 
@@ -370,13 +373,13 @@ async fn main() {
     // todo: this is tmp
     let engine = Engine::new(make_gladiator(), make_zombies(), field.clone());
     let ac = RealAnimantionComponent::new(proto_ap.clone(), &engine);
-    let mut game_state = GameSession::new(engine, UserInputGenerator {}, ac, ReplayType::None);
+    let mut game_state = GameSession::new(engine, UserInputGenerator {}, ac, Replay::None);
 
     loop {
         match current_prog_state {
             ProgState::Menu => {
                 clear_background(WHITE);
-                root_ui().group(hash!(), vec2(70.0, 100.0), |ui| {
+                root_ui().group(hash!(), vec2(270.0, 100.0), |ui| {
                     ui.label(None, "Menu");
 
                     if ui.button(None, "Play") {
@@ -386,18 +389,20 @@ async fn main() {
                             engine,
                             UserInputGenerator {},
                             ac,
-                            ReplayType::RecordTo(replay_path.to_string()),
+                            Replay::RecordTo(Vec::<u8>::new()),
                         );
                         current_prog_state = ProgState::Play;
                     }
                     if ui.button(None, "Replay") {
                         let engine = Engine::new(make_gladiator(), make_zombies(), field.clone());
                         let ac = RealAnimantionComponent::new(proto_ap.clone(), &engine);
+
+                        let replay_buffer = read(replay_path).unwrap();
                         game_state = GameSession::new(
                             engine,
                             UserInputGenerator {},
                             ac,
-                            ReplayType::ReplayFrom(replay_path.to_string()),
+                            Replay::ReplayFrom((replay_buffer, 0)),
                         );
                         current_prog_state = ProgState::Replay;
                     }
@@ -406,18 +411,20 @@ async fn main() {
             ProgState::Play => {
                 if is_key_down(KeyCode::R) {
                     game_state.reset();
-                    continue;
                 }
                 if is_key_down(KeyCode::Q) {
                     current_prog_state = ProgState::Menu;
+                    game_state.replay.try_save(replay_path);
                     continue;
                 }
-                if root_ui().button(Some(vec2(20.0, 60.0)), "Main Menu") {
+                if root_ui().button(Some(vec2(520.0, 60.0)), "Main Menu") {
                     current_prog_state = ProgState::Menu;
+                    game_state.replay.try_save(replay_path);
                     continue;
                 }
                 if let Some(_) = game_state.tick() {
                     current_prog_state = ProgState::Menu;
+                    game_state.replay.try_save(replay_path);
                 }
             }
             ProgState::Replay => {
@@ -425,7 +432,7 @@ async fn main() {
                     current_prog_state = ProgState::Menu;
                     continue;
                 }
-                if root_ui().button(Some(vec2(20.0, 60.0)), "Main Menu") {
+                if root_ui().button(Some(vec2(520.0, 60.0)), "Main Menu") {
                     current_prog_state = ProgState::Menu;
                     continue;
                 }
@@ -438,7 +445,7 @@ async fn main() {
                     current_prog_state = ProgState::Menu;
                     continue;
                 }
-                if root_ui().button(Some(vec2(20.0, 60.0)), "Main Menu") {
+                if root_ui().button(Some(vec2(520.0, 60.0)), "Main Menu") {
                     current_prog_state = ProgState::Menu;
                     continue;
                 }
@@ -496,8 +503,7 @@ impl AnimantionComponent for RealAnimantionComponent {
         draw_all(engine, &mut self.animations);
 
         for (id, previous_position) in self.entities_positions.iter_mut() {
-            let footstep_tracker = self.animations.footstep_trackers.get_mut(id).unwrap(); // TODO: unite
-                                                                                           // footstep_tracker and previous_position?
+            let footstep_tracker = self.animations.footstep_trackers.get_mut(id).unwrap();
             let entity = engine.get_entity(*id);
 
             if let Some(ref e) = entity {
@@ -523,46 +529,47 @@ struct PlayResult {
     score: f32,
 }
 
-enum ReplayType {
-    // TODO: use io Read/Write objects
-    RecordTo(String),
-    ReplayFrom(String),
+enum Replay {
+    RecordTo(Vec<u8>),            // just holding buffer here for now
+    ReplayFrom((Vec<u8>, usize)), // buffer and cursor
     None,
+}
+
+impl Replay {
+    fn reset(&mut self) {
+        match self {
+            Replay::RecordTo(ref mut buff) => *buff = Vec::new(),
+            Replay::ReplayFrom((_, ref mut cursor)) => *cursor = 0,
+            Replay::None => {}
+        }
+    }
+    fn try_save(&self, path: &str) {
+        if let Replay::RecordTo(ref buffer) = self {
+            let file = File::create(path).unwrap();
+            let mut writer = BufWriter::new(file);
+            writer.write_all(buffer).unwrap();
+            writer.flush().unwrap();
+            info!("Wrote {:} bytes to replay file {:}", buffer.len(), path);
+        }
+    }
 }
 
 struct GameSession<I: InputGenerator, A: AnimantionComponent> {
     engine: Engine,
     input_generator: I,
-
-    replay_type: ReplayType,
-    // TODO: deserialize use io::Write trait
-    replay_buff: Vec<u8>,
-    replay_cursor: usize,
-
+    replay: Replay,
     animation_component: A,
-
     t_lag: Duration,
     t_previous: Option<SystemTime>,
 }
 
 impl<I: InputGenerator, A: AnimantionComponent> GameSession<I, A> {
-    fn new(
-        engine: Engine,
-        input_generator: I,
-        animation_component: A,
-        replay_type: ReplayType,
-    ) -> Self {
+    fn new(engine: Engine, input_generator: I, animation_component: A, replay: Replay) -> Self {
         return Self {
             engine: engine,
             input_generator: input_generator,
             animation_component: animation_component,
-
-            replay_type: replay_type,
-            // TODO: replay buffer has to be initialized in advance, better to have reader / writer
-            // in the enum directly
-            replay_buff: Vec::<u8>::new(),
-            replay_cursor: 0,
-
+            replay,
             t_lag: Duration::new(0, 0),
             t_previous: None,
         };
@@ -570,6 +577,7 @@ impl<I: InputGenerator, A: AnimantionComponent> GameSession<I, A> {
 
     fn reset(&mut self) {
         self.engine = Engine::new(make_gladiator(), make_zombies(), self.engine.field.clone());
+        self.replay.reset();
         self.animation_component.reset(&self.engine);
     }
 
@@ -592,19 +600,18 @@ impl<I: InputGenerator, A: AnimantionComponent> GameSession<I, A> {
         });
 
         while self.t_lag >= SEC_PER_UPDATE {
-            match self.replay_type {
-                ReplayType::None => {
+            match self.replay {
+                Replay::None => {
                     self.engine.process_inputs(&inputs);
                     self.engine.tick();
                 }
-                ReplayType::RecordTo(_) => {
+                Replay::RecordTo(ref mut buff) => {
                     self.engine.process_inputs(&inputs);
                     self.engine.tick();
-                    self.engine.serialize(&mut self.replay_buff);
+                    self.engine.serialize(buff);
                 }
-                ReplayType::ReplayFrom(_) => {
-                    self.engine =
-                        Engine::deserialize(&self.replay_buff, &mut self.replay_cursor).unwrap();
+                Replay::ReplayFrom((ref buff, ref mut cursor)) => {
+                    self.engine = Engine::deserialize(&buff, cursor).unwrap();
                 }
             }
 
@@ -663,7 +670,7 @@ async fn main_evolve(top_n: usize, children_n: usize, power: f32) {
                         Engine::new(make_gladiator(), make_zombies(), f_c),
                         AIInputGenerator { network: n_c },
                         EmptyAnimationComponent {},
-                        ReplayType::None,
+                        Replay::None,
                     );
                     return game_state.run_until_complete();
                 })
