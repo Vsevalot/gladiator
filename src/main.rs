@@ -354,6 +354,7 @@ impl<I: InputGenerator, A: AnimantionComponent> GameSession<I, A> {
 
             self.animation_component.tick(&self.engine);
 
+            // TODO: fix this
             if self.t_lag < TIME_PER_UPDATE {
                 break;
             } else {
