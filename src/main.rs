@@ -6,16 +6,21 @@ mod input_generator;
 mod n_network;
 mod serialization;
 
+use std::collections::VecDeque;
 use std::fs::{read, File};
 use std::io::{BufWriter, Write};
+use std::sync::mpsc::{self};
+use std::sync::mpsc::{Receiver, Sender};
 use std::thread::{self, JoinHandle};
 
+use ::rand::random_range;
 use engine::{Engine, InputEvent};
 use entity::Entity;
 use macroquad::prelude::*;
 use macroquad::ui::{hash, root_ui};
 
 const TIME_PER_UPDATE: Duration = Duration::from_millis(10);
+const LAST_RENDERED_ROUNDS: usize = 50;
 
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
@@ -59,9 +64,27 @@ fn make_gladiator() -> Entity {
 
 fn make_zombies() -> Vec<Entity> {
     return vec![
-        Entity::make_zombie(2, Vec2 { x: 50.0, y: 50.0 }),
-        Entity::make_zombie(3, Vec2 { x: 350.0, y: 150.0 }),
-        Entity::make_zombie(4, Vec2 { x: 500.0, y: 300.0 }),
+        Entity::make_zombie(
+            2,
+            Vec2 {
+                x: random_range(10.0..1000.0),
+                y: random_range(10.0..600.0),
+            },
+        ),
+        Entity::make_zombie(
+            3,
+            Vec2 {
+                x: random_range(10.0..1000.0),
+                y: random_range(10.0..600.0),
+            },
+        ),
+        Entity::make_zombie(
+            4,
+            Vec2 {
+                x: random_range(10.0..1000.0),
+                y: random_range(10.0..600.0),
+            },
+        ),
     ];
 }
 
@@ -390,24 +413,36 @@ impl TrainingSession {
             thread_handle: None,
         };
     }
-    fn start(&mut self) {
+    fn start(&mut self, tx: Sender<TrainingRoundState>) {
         let field = Field {
             width: screen_width(),
             height: screen_height(),
         };
         self.thread_handle = Some(thread::spawn(move || {
-            training_session_main_thread(10, 5, 0.2, field)
+            training_session_main_thread(10, 5, 0.2, field, tx)
         }));
     }
+}
+struct TrainingRoundState {
+    pub round: usize,
+    pub top_10_scores: [f32; 10],
 }
 
 struct TrainingRoomState {
     active_training_session: Option<TrainingSession>,
+    tx: Sender<TrainingRoundState>,
+    rx: Receiver<TrainingRoundState>,
+    last_rounds: VecDeque<TrainingRoundState>,
 }
 impl TrainingRoomState {
     fn new() -> Self {
+        let (tx, rx): (Sender<TrainingRoundState>, Receiver<TrainingRoundState>) = mpsc::channel();
+
         return Self {
             active_training_session: None,
+            tx: tx,
+            rx: rx,
+            last_rounds: VecDeque::with_capacity(50),
         };
     }
     fn tick(&mut self) {
@@ -418,27 +453,113 @@ impl TrainingRoomState {
         // other inputs ... stop training?
         //
         clear_background(WHITE);
+
         if root_ui().button(Some(vec2(520.0, 160.0)), "Start training") {
             if self.active_training_session.is_none() {
                 let mut new_session = TrainingSession::new();
-                new_session.start();
+                new_session.start(self.tx.clone());
                 self.active_training_session = Some(new_session);
             }
         }
 
+        loop {
+            let res = self.rx.try_recv();
+            match res {
+                Ok(v) => self.last_rounds.push_back(v),
+                Err(_) => break,
+            }
+        }
+        if self.last_rounds.len() > LAST_RENDERED_ROUNDS {
+            self.last_rounds.retain_back(LAST_RENDERED_ROUNDS);
+        }
+
+        let mut round = 1;
+        if self.last_rounds.len() > 0 {
+            round = self.last_rounds[self.last_rounds.len() - 1].round;
+        }
+
         draw_rectangle(10.0, 10.0, 300.0, 100.0, GRAY);
         draw_text(
-            format!("Session active: {}", self.active_training_session.is_some()),
+            format!(
+                "Session active: {} \n Round: {}",
+                self.active_training_session.is_some(),
+                round,
+            ),
             20.0,
             30.0,
             20.0,
             BLACK,
         );
+        draw_graph(&self.last_rounds, 10.0, 110.0, 300.0, 250.0);
     }
 }
 
-fn training_session_main_thread(top_n: usize, children_n: usize, power: f32, field: Field) {
-    let mut rounds = 0;
+fn draw_graph(last_rounds: &VecDeque<TrainingRoundState>, x: f32, y: f32, widht: f32, height: f32) {
+    draw_rectangle(x, y, widht, height, GREEN);
+    if last_rounds.len() < 1 {
+        return;
+    }
+    draw_text(
+        format!(
+            "Best score: {:?}",
+            last_rounds[last_rounds.len() - 1].top_10_scores[0],
+        ),
+        x,
+        y,
+        20.0,
+        BLACK,
+    );
+    let mut max_score = -1000000.0;
+    let mut min_score = 1000000.0;
+
+    for i in 0..last_rounds.len() {
+        if max_score < last_rounds[i].top_10_scores[0] {
+            max_score = last_rounds[i].top_10_scores[0];
+        }
+        if min_score > last_rounds[i].top_10_scores[0] {
+            min_score = last_rounds[i].top_10_scores[0];
+        }
+    }
+
+    if min_score > 0.0 {
+        min_score = 0.0;
+    }
+    let pixel_per_score = height / (max_score - min_score);
+    let y_axis_height = y + height / 2.0;
+    draw_line(x, y_axis_height, x + widht, y_axis_height, 1.0, BLACK);
+    let pixel_per_round = widht / last_rounds.len() as f32;
+
+    let mut previous_point = Vec2 {
+        x: x,
+        y: y_axis_height - (last_rounds[0].top_10_scores[0] * pixel_per_score) / 2.0,
+    };
+    for i in 1..last_rounds.len() {
+        let point_x = x + pixel_per_round * i as f32;
+        let point_y = y_axis_height - (last_rounds[i].top_10_scores[0] * pixel_per_score) / 2.0;
+
+        draw_line(
+            previous_point.x,
+            previous_point.y,
+            point_x,
+            point_y,
+            2.0,
+            RED,
+        );
+        previous_point = Vec2 {
+            x: point_x,
+            y: point_y,
+        };
+    }
+}
+
+fn training_session_main_thread(
+    top_n: usize,
+    children_n: usize,
+    power: f32,
+    field: Field,
+    tx: Sender<TrainingRoundState>,
+) {
+    let mut round = 0;
     let mut best_score = -1000000.0;
     info!("Starting for {:?}", top_n * children_n);
     let mut networks = Vec::<Network>::new();
@@ -448,7 +569,7 @@ fn training_session_main_thread(top_n: usize, children_n: usize, power: f32, fie
 
     let mut de_best = networks[0];
 
-    while rounds < 10 {
+    loop {
         let mut threads = Vec::new();
         for i in 0..networks.len() {
             let n_c = networks[i].clone();
@@ -480,11 +601,17 @@ fn training_session_main_thread(top_n: usize, children_n: usize, power: f32, fie
         score_indexes.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]));
 
         let mut children_networks = Vec::<Network>::new();
+        let mut round_state = TrainingRoundState {
+            round,
+            top_10_scores: [0.0; 10],
+        };
         for i in 0..top_n {
             for _ in 0..children_n {
                 children_networks.push(networks[score_indexes[i]].mutate(power));
             }
+            round_state.top_10_scores[i] = scores[score_indexes[i]];
         }
+        tx.send(round_state);
         if scores[score_indexes[0]] > best_score {
             de_best = networks[score_indexes[0]];
             best_score = scores[score_indexes[0]];
@@ -493,8 +620,8 @@ fn training_session_main_thread(top_n: usize, children_n: usize, power: f32, fie
 
         info!(
             "Round {:?} best score of generation: {:?} \n\n",
-            rounds, scores[score_indexes[0]]
+            round, scores[score_indexes[0]]
         );
-        rounds += 1;
+        round += 1;
     }
 }
