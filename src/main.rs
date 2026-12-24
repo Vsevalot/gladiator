@@ -451,10 +451,22 @@ where
                     self.engine.serialize(buff);
                 }
                 Replay::ReplayFrom((ref buff, ref mut cursor)) => {
-                    self.engine = Engine::deserialize(&buff, cursor).unwrap();
+                    if let Ok(eng) = Engine::deserialize(buff, cursor) {
+                        self.engine = eng;
+                    } else {
+                        self.engine.end_game();
+                    }
                 }
             }
+
             self.animation_component.tick(&self.engine);
+
+            if self.engine.game_ended {
+                return Some(PlayResult {
+                    score: self.engine.get_score(),
+                });
+            }
+
             if let Some(max_ticks) = self.max_ticks {
                 if self.engine.global_tick > max_ticks {
                     self.engine.end_game();
@@ -463,12 +475,6 @@ where
         }
 
         self.animation_component.draw(&self.engine);
-
-        if self.engine.game_ended {
-            return Some(PlayResult {
-                score: self.engine.get_score(),
-            });
-        }
 
         return None;
     }
