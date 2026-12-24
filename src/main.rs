@@ -11,6 +11,7 @@ use std::fs::{read, File};
 use std::io::{BufWriter, Write};
 use std::sync::mpsc::{self};
 use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use ::rand::random_range;
@@ -36,6 +37,9 @@ use crate::{
     serialization::{MyDeserialize, MySerialize},
 };
 
+const FIELD_W: f32 = 1600.0;
+const FIELD_H: f32 = 800.0;
+
 #[derive(Debug, Clone)]
 struct Field {
     width: f32,
@@ -60,6 +64,10 @@ impl MyDeserialize for Field {
 
 fn make_gladiator() -> Entity {
     return Entity::make_gladiator(Vec2 { x: 250.0, y: 200.0 });
+    // return Entity::make_gladiator(Vec2 {
+    //     x: random_range(10.0..1000.0),
+    //     y: random_range(10.0..600.0),
+    // });
 }
 
 fn make_zombies() -> Vec<Entity> {
@@ -133,8 +141,8 @@ async fn main() {
     let mut training_room_state = TrainingRoomState::new();
 
     let field = Field {
-        width: screen_width(),
-        height: screen_height(),
+        width: FIELD_W,
+        height: FIELD_H,
     };
     let proto_ap = load_proto_animation_pack().await;
 
@@ -461,16 +469,16 @@ where
 
             self.animation_component.tick(&self.engine);
 
-            if self.engine.game_ended {
-                return Some(PlayResult {
-                    score: self.engine.get_score(),
-                });
-            }
-
             if let Some(max_ticks) = self.max_ticks {
                 if self.engine.global_tick > max_ticks {
                     self.engine.end_game();
                 }
+            }
+
+            if self.engine.game_ended {
+                return Some(PlayResult {
+                    score: self.engine.get_score(),
+                });
             }
         }
 
@@ -489,30 +497,45 @@ where
 
 struct TrainingSession {
     thread_handle: Option<JoinHandle<()>>,
+    networks: Arc<Mutex<Vec<Network>>>,
+    tx_stop: Option<Sender<bool>>,
 }
 impl TrainingSession {
     fn new() -> Self {
+        let mut networks = Vec::new();
+        for _ in 0..5 {
+            networks.push(Network::new_default_random());
+        }
         return Self {
             thread_handle: None,
+            networks: Arc::new(Mutex::new(networks)),
+            tx_stop: None,
         };
     }
-    fn start(&mut self, tx: Sender<TrainingRoundState>) {
-        let field = Field {
-            width: screen_width(),
-            height: screen_height(),
-        };
+    fn is_active(&self) -> bool {
+        return self.thread_handle.is_some();
+    }
+    fn start(&mut self, round_state_tx: Sender<TrainingRoundState>) {
+        let (tx, rx): (Sender<bool>, Receiver<bool>) = mpsc::channel();
+        self.tx_stop = Some(tx);
+        let nets_clone = Arc::clone(&self.networks);
         self.thread_handle = Some(thread::spawn(move || {
-            training_session_main_thread(10, 5, 0.2, field, tx)
+            training_session_main_thread(nets_clone, 5, 0.2, round_state_tx, rx);
         }));
+    }
+    fn stop(&mut self) {
+        if let Some(ref tx) = self.tx_stop {
+            tx.send(true).unwrap();
+        }
     }
 }
 struct TrainingRoundState {
     pub round: usize,
-    pub top_10_scores: [f32; 10],
+    pub top_scores: Vec<f32>,
 }
 
 struct TrainingRoomState {
-    active_training_session: Option<TrainingSession>,
+    active_training_session: TrainingSession,
     tx: Sender<TrainingRoundState>,
     rx: Receiver<TrainingRoundState>,
     last_rounds: VecDeque<TrainingRoundState>,
@@ -522,27 +545,21 @@ impl TrainingRoomState {
         let (tx, rx): (Sender<TrainingRoundState>, Receiver<TrainingRoundState>) = mpsc::channel();
 
         return Self {
-            active_training_session: None,
+            active_training_session: TrainingSession::new(),
             tx: tx,
             rx: rx,
             last_rounds: VecDeque::with_capacity(50),
         };
     }
     fn tick(&mut self) {
-        // process input - if "start training" button is pressed,
-        // then create a new training session, use data from it to
-        // draw graphics.
-        //
-        // other inputs ... stop training?
-        //
         clear_background(WHITE);
 
-        if root_ui().button(Some(vec2(520.0, 160.0)), "Start training") {
-            if self.active_training_session.is_none() {
-                let mut new_session = TrainingSession::new();
-                new_session.start(self.tx.clone());
-                self.active_training_session = Some(new_session);
-            }
+        if root_ui().button(Some(vec2(420.0, 160.0)), "Start training") {
+            self.active_training_session.start(self.tx.clone());
+        }
+
+        if root_ui().button(Some(vec2(420.0, 260.0)), "Pause training") {
+            self.active_training_session.stop();
         }
 
         loop {
@@ -565,7 +582,7 @@ impl TrainingRoomState {
         draw_text(
             format!(
                 "Session active: {} \n Round: {}",
-                self.active_training_session.is_some(),
+                self.active_training_session.is_active(),
                 round,
             ),
             20.0,
@@ -585,7 +602,7 @@ fn draw_graph(last_rounds: &VecDeque<TrainingRoundState>, x: f32, y: f32, widht:
     draw_text(
         format!(
             "Best score: {:?}",
-            last_rounds[last_rounds.len() - 1].top_10_scores[0],
+            last_rounds[last_rounds.len() - 1].top_scores[0],
         ),
         x,
         y,
@@ -596,11 +613,11 @@ fn draw_graph(last_rounds: &VecDeque<TrainingRoundState>, x: f32, y: f32, widht:
     let mut min_score = 1000000.0;
 
     for i in 0..last_rounds.len() {
-        if max_score < last_rounds[i].top_10_scores[0] {
-            max_score = last_rounds[i].top_10_scores[0];
+        if max_score < last_rounds[i].top_scores[0] {
+            max_score = last_rounds[i].top_scores[0];
         }
-        if min_score > last_rounds[i].top_10_scores[0] {
-            min_score = last_rounds[i].top_10_scores[0];
+        if min_score > last_rounds[i].top_scores[0] {
+            min_score = last_rounds[i].top_scores[0];
         }
     }
 
@@ -614,11 +631,11 @@ fn draw_graph(last_rounds: &VecDeque<TrainingRoundState>, x: f32, y: f32, widht:
 
     let mut previous_point = Vec2 {
         x: x,
-        y: y_axis_height - (last_rounds[0].top_10_scores[0] * pixel_per_score) / 2.0,
+        y: y_axis_height - (last_rounds[0].top_scores[0] * pixel_per_score) / 2.0,
     };
     for i in 1..last_rounds.len() {
         let point_x = x + pixel_per_round * i as f32;
-        let point_y = y_axis_height - (last_rounds[i].top_10_scores[0] * pixel_per_score) / 2.0;
+        let point_y = y_axis_height - (last_rounds[i].top_scores[0] * pixel_per_score) / 2.0;
 
         draw_line(
             previous_point.x,
@@ -635,78 +652,87 @@ fn draw_graph(last_rounds: &VecDeque<TrainingRoundState>, x: f32, y: f32, widht:
     }
 }
 
-fn training_session_main_thread(
-    top_n: usize,
-    children_n: usize,
-    power: f32,
-    field: Field,
-    tx: Sender<TrainingRoundState>,
-) {
-    let mut round = 0;
-    let mut best_score = -1000000.0;
-    info!("Starting for {:?}", top_n * children_n);
-    let mut networks = Vec::<Network>::new();
-    for _ in 0..top_n * children_n {
-        networks.push(Network::new_default_random());
+fn training_iteration(
+    networks: Arc<Mutex<Vec<Network>>>,
+    decendants_per_net: usize,
+    mutation_coeff: f32,
+) -> Vec<f32> {
+    let mut network_mutants = Vec::<Network>::new();
+    let mut networks_len = 0;
+    {
+        let ns = networks.lock().unwrap();
+        networks_len = ns.len();
+        assert!(networks_len != 0);
+        for orig_net in ns.iter() {
+            network_mutants.push(orig_net.clone());
+            for _ in 0..decendants_per_net {
+                network_mutants.push(orig_net.mutate(mutation_coeff));
+            }
+        }
     }
 
-    let mut de_best = networks[0];
+    let mut threads = Vec::new();
+    for i in 0..network_mutants.len() {
+        let n_c = network_mutants[i].clone();
+        let th = thread::Builder::new()
+            .name(format!("thread{:}", i))
+            .spawn(move || {
+                let mut game_state = GameSession::new(
+                    Engine::new(
+                        make_gladiator(),
+                        make_zombies(),
+                        Field {
+                            width: FIELD_W,
+                            height: FIELD_H,
+                        },
+                    ),
+                    AIInputGenerator { network: n_c },
+                    EmptyAnimationComponent {},
+                    Replay::None,
+                    TrainingTickLimiter::new(),
+                    Some(5000),
+                );
+                return game_state.run_until_complete();
+            })
+            .unwrap();
+        threads.push(th);
+    }
 
-    loop {
-        let mut threads = Vec::new();
-        for i in 0..networks.len() {
-            let n_c = networks[i].clone();
-            let f_c = field.clone();
+    let mut scores = Vec::<f32>::with_capacity(network_mutants.len());
 
-            let th = thread::Builder::new()
-                .name(format!("thread{:}", i))
-                .spawn(move || {
-                    let mut game_state = GameSession::new(
-                        Engine::new(make_gladiator(), make_zombies(), f_c),
-                        AIInputGenerator { network: n_c },
-                        EmptyAnimationComponent {},
-                        Replay::None,
-                        TrainingTickLimiter::new(),
-                        Some(5000),
-                    );
-                    return game_state.run_until_complete();
-                })
-                .unwrap();
-            threads.push(th);
+    for t in threads {
+        let r = t.join();
+        scores.push(r.unwrap().score);
+    }
+
+    let mut score_indexes: Vec<usize> = (0..scores.len()).collect();
+    score_indexes.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]));
+
+    {
+        let mut ns = networks.lock().unwrap();
+        for i in 0..ns.len() {
+            ns[i] = network_mutants[score_indexes[i]];
         }
+    }
+    return scores[..networks_len].into();
+}
 
-        let mut scores = Vec::<f32>::new();
-
-        for t in threads {
-            let r = t.join();
-            scores.push(r.unwrap().score);
-        }
-
-        let mut score_indexes: Vec<usize> = (0..scores.len()).collect();
-        score_indexes.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]));
-
-        let mut children_networks = Vec::<Network>::new();
-        let mut round_state = TrainingRoundState {
-            round,
-            top_10_scores: [0.0; 10],
-        };
-        for i in 0..top_n {
-            for _ in 0..children_n {
-                children_networks.push(networks[score_indexes[i]].mutate(power));
-            }
-            round_state.top_10_scores[i] = scores[score_indexes[i]];
-        }
-        tx.send(round_state);
-        if scores[score_indexes[0]] > best_score {
-            de_best = networks[score_indexes[0]];
-            best_score = scores[score_indexes[0]];
-        }
-        networks = children_networks;
-
-        info!(
-            "Round {:?} best score of generation: {:?} \n\n",
-            round, scores[score_indexes[0]]
-        );
+fn training_session_main_thread(
+    networks: Arc<Mutex<Vec<Network>>>,
+    decendants_per_net: usize,
+    mutation_coeff: f32,
+    tx_rounds: Sender<TrainingRoundState>,
+    rx_stop: Receiver<bool>,
+) {
+    let mut round = 0;
+    while let Err(_) = rx_stop.try_recv() {
+        let scores = training_iteration(networks.clone(), decendants_per_net, mutation_coeff);
+        tx_rounds
+            .send(TrainingRoundState {
+                round: round,
+                top_scores: scores,
+            })
+            .unwrap();
         round += 1;
     }
 }

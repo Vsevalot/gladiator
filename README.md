@@ -28,7 +28,7 @@ training framework:
 + replay session from file
 + headless sessions
 + start many sessions, view scores
-- main_evolve to training room tick()
++ main_evolve to training room tick()
 - save best networks
 - dashboards
 
