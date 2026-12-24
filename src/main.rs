@@ -18,7 +18,7 @@ use ::rand::random_range;
 use engine::{Engine, InputEvent};
 use entity::Entity;
 use macroquad::prelude::*;
-use macroquad::ui::{hash, root_ui};
+use macroquad::ui::{hash, root_ui, Skin};
 
 const TIME_PER_UPDATE: Duration = Duration::from_millis(10);
 const LAST_RENDERED_ROUNDS: usize = 50;
@@ -145,6 +145,19 @@ enum ProgState {
 
 #[macroquad::main(window_conf)]
 async fn main() {
+    let button_style = root_ui()
+        .style_builder()
+        .text_color(BLACK)
+        .font_size(24)
+        //.color(GRAY)
+        .color_hovered(GREEN)
+        .build();
+
+    let skin = Skin {
+        button_style,
+        ..root_ui().default_skin()
+    };
+
     let replay_path = "replay.bin";
 
     let mut current_prog_state = ProgState::Menu;
@@ -169,12 +182,11 @@ async fn main() {
     ));
 
     loop {
+        root_ui().push_skin(&skin);
         match current_prog_state {
             ProgState::Menu => {
                 clear_background(WHITE);
-                root_ui().group(hash!(), vec2(270.0, 200.0), |ui| {
-                    ui.label(None, "Menu");
-
+                root_ui().window(hash!(), vec2(10.0, 10.0), vec2(270.0, 200.0), |ui| {
                     if ui.button(None, "Play") {
                         let engine = Engine::new(make_gladiator(), make_zombies(), field.clone());
                         let ac = RealAnimantionComponent::new(proto_ap.clone(), &engine);
@@ -232,7 +244,7 @@ async fn main() {
                     game_state.try_save_replay(replay_path);
                     continue;
                 }
-                if root_ui().button(Some(vec2(520.0, 60.0)), "Main Menu") {
+                if root_ui().button(Some(vec2(320.0, 10.0)), "Main Menu") {
                     current_prog_state = ProgState::Menu;
                     game_state.try_save_replay(replay_path);
                     continue;
@@ -247,7 +259,7 @@ async fn main() {
                     current_prog_state = ProgState::Menu;
                     continue;
                 }
-                if root_ui().button(Some(vec2(520.0, 60.0)), "Main Menu") {
+                if root_ui().button(Some(vec2(320.0, 10.0)), "Main Menu") {
                     current_prog_state = ProgState::Menu;
                     continue;
                 }
@@ -260,13 +272,14 @@ async fn main() {
                     current_prog_state = ProgState::Menu;
                     continue;
                 }
-                if root_ui().button(Some(vec2(520.0, 60.0)), "Main Menu") {
+                if root_ui().button(Some(vec2(320.0, 10.0)), "Main Menu") {
                     current_prog_state = ProgState::Menu;
                     continue;
                 }
                 training_room_state.tick();
             }
         }
+        root_ui().pop_skin();
         next_frame().await;
     }
 }
@@ -566,7 +579,7 @@ impl TrainingSession {
         self.tx_stop = Some(tx);
         let nets_clone = Arc::clone(&self.networks);
         self.thread_handle = Some(thread::spawn(move || {
-            training_session_main_thread(nets_clone, 5, 0.2, round_state_tx, rx);
+            training_session_main_thread(nets_clone, 10, 0.2, round_state_tx, rx);
         }));
     }
     fn stop(&mut self) {
@@ -603,11 +616,11 @@ impl TrainingRoomState {
     fn tick(&mut self) {
         clear_background(WHITE);
 
-        if root_ui().button(Some(vec2(420.0, 160.0)), "Start training") {
+        if root_ui().button(Some(vec2(320.0, 150.0)), "Start training") {
             self.active_training_session.start(self.tx.clone());
         }
 
-        if root_ui().button(Some(vec2(420.0, 260.0)), "Pause training") {
+        if root_ui().button(Some(vec2(320.0, 185.0)), "Pause training") {
             self.active_training_session.stop();
         }
 
