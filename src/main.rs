@@ -40,6 +40,16 @@ use crate::{
 const FIELD_W: f32 = 1600.0;
 const FIELD_H: f32 = 800.0;
 
+fn window_conf() -> Conf {
+    Conf {
+        window_title: "Gladiator AI brbrbr".to_owned(),
+        window_width: FIELD_W as i32,
+        window_height: FIELD_H as i32,
+        window_resizable: false, // optional: prevent the user from resizing
+        ..Default::default()
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Field {
     width: f32,
@@ -133,7 +143,7 @@ enum ProgState {
     TrainingRoom,
 }
 
-#[macroquad::main("Gladiator")]
+#[macroquad::main(window_conf)]
 async fn main() {
     let replay_path = "replay.bin";
 
@@ -149,33 +159,33 @@ async fn main() {
     // todo: this is tmp
     let engine = Engine::new(make_gladiator(), make_zombies(), field.clone());
     let ac = RealAnimantionComponent::new(proto_ap.clone(), &engine);
-    let mut game_state = GameSession::new(
+    let mut game_state: Box<dyn GameSessionT> = Box::new(GameSession::new(
         engine,
         UserInputGenerator {},
         ac,
         Replay::None,
         BoundTickLimiter::new(),
         None,
-    );
+    ));
 
     loop {
         match current_prog_state {
             ProgState::Menu => {
                 clear_background(WHITE);
-                root_ui().group(hash!(), vec2(270.0, 100.0), |ui| {
+                root_ui().group(hash!(), vec2(270.0, 200.0), |ui| {
                     ui.label(None, "Menu");
 
                     if ui.button(None, "Play") {
                         let engine = Engine::new(make_gladiator(), make_zombies(), field.clone());
                         let ac = RealAnimantionComponent::new(proto_ap.clone(), &engine);
-                        game_state = GameSession::new(
+                        game_state = Box::new(GameSession::new(
                             engine,
                             UserInputGenerator {},
                             ac,
                             Replay::RecordTo(Vec::<u8>::new()),
                             BoundTickLimiter::new(),
                             None,
-                        );
+                        ));
                         current_prog_state = ProgState::Play;
                     }
                     if ui.button(None, "Replay") {
@@ -183,18 +193,33 @@ async fn main() {
                         let ac = RealAnimantionComponent::new(proto_ap.clone(), &engine);
 
                         let replay_buffer = read(replay_path).unwrap();
-                        game_state = GameSession::new(
+                        game_state = Box::new(GameSession::new(
                             engine,
                             UserInputGenerator {},
                             ac,
                             Replay::ReplayFrom((replay_buffer, 0)),
                             BoundTickLimiter::new(),
                             None,
-                        );
+                        ));
                         current_prog_state = ProgState::Replay;
                     }
                     if ui.button(None, "Training room") {
                         current_prog_state = ProgState::TrainingRoom;
+                    }
+                    if ui.button(None, "Play AI") {
+                        let engine = Engine::new(make_gladiator(), make_zombies(), field.clone());
+                        let ac = RealAnimantionComponent::new(proto_ap.clone(), &engine);
+                        game_state = Box::new(GameSession::new(
+                            engine,
+                            AIInputGenerator {
+                                network: training_room_state.get_best_network(),
+                            },
+                            ac,
+                            Replay::None,
+                            BoundTickLimiter::new(),
+                            None,
+                        ));
+                        current_prog_state = ProgState::Play;
                     }
                 });
             }
@@ -204,17 +229,17 @@ async fn main() {
                 }
                 if is_key_down(KeyCode::Q) {
                     current_prog_state = ProgState::Menu;
-                    game_state.replay.try_save(replay_path);
+                    game_state.try_save_replay(replay_path);
                     continue;
                 }
                 if root_ui().button(Some(vec2(520.0, 60.0)), "Main Menu") {
                     current_prog_state = ProgState::Menu;
-                    game_state.replay.try_save(replay_path);
+                    game_state.try_save_replay(replay_path);
                     continue;
                 }
                 if let Some(_) = game_state.tick() {
                     current_prog_state = ProgState::Menu;
-                    game_state.replay.try_save(replay_path);
+                    game_state.try_save_replay(replay_path);
                 }
             }
             ProgState::Replay => {
@@ -390,6 +415,13 @@ impl TickLimiter for TrainingTickLimiter {
     }
 }
 
+trait GameSessionT {
+    fn reset(&mut self);
+    fn tick(&mut self) -> Option<PlayResult>;
+    fn run_until_complete(&mut self) -> PlayResult;
+    fn try_save_replay(&self, path: &str);
+}
+
 struct GameSession<I, A, T>
 where
     I: InputGenerator,
@@ -428,7 +460,14 @@ where
             max_ticks,
         };
     }
+}
 
+impl<I, A, T> GameSessionT for GameSession<I, A, T>
+where
+    I: InputGenerator,
+    A: AnimantionComponent,
+    T: TickLimiter,
+{
     fn reset(&mut self) {
         self.engine = Engine::new(make_gladiator(), make_zombies(), self.engine.field.clone());
         self.replay.reset();
@@ -486,6 +525,10 @@ where
 
         return None;
     }
+
+    fn try_save_replay(&self, path: &str) {
+        self.replay.try_save(path);
+    }
     fn run_until_complete(&mut self) -> PlayResult {
         loop {
             if let Some(res) = self.tick() {
@@ -514,6 +557,9 @@ impl TrainingSession {
     }
     fn is_active(&self) -> bool {
         return self.thread_handle.is_some();
+    }
+    fn get_best_network(&self) -> Network {
+        return self.networks.lock().unwrap()[0].clone();
     }
     fn start(&mut self, round_state_tx: Sender<TrainingRoundState>) {
         let (tx, rx): (Sender<bool>, Receiver<bool>) = mpsc::channel();
@@ -550,6 +596,9 @@ impl TrainingRoomState {
             rx: rx,
             last_rounds: VecDeque::with_capacity(50),
         };
+    }
+    fn get_best_network(&self) -> Network {
+        return self.active_training_session.get_best_network();
     }
     fn tick(&mut self) {
         clear_background(WHITE);
