@@ -658,7 +658,7 @@ fn training_iteration(
     mutation_coeff: f32,
 ) -> Vec<f32> {
     let mut network_mutants = Vec::<Network>::new();
-    let mut networks_len = 0;
+    let networks_len;
     {
         let ns = networks.lock().unwrap();
         networks_len = ns.len();
@@ -708,13 +708,15 @@ fn training_iteration(
     let mut score_indexes: Vec<usize> = (0..scores.len()).collect();
     score_indexes.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]));
 
+    let mut best_scores: Vec<f32> = Vec::with_capacity(networks_len);
     {
         let mut ns = networks.lock().unwrap();
         for i in 0..ns.len() {
             ns[i] = network_mutants[score_indexes[i]];
+            best_scores.push(scores[score_indexes[i]]);
         }
     }
-    return scores[..networks_len].into();
+    return best_scores;
 }
 
 fn training_session_main_thread(
