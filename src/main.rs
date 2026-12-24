@@ -141,7 +141,14 @@ async fn main() {
     // todo: this is tmp
     let engine = Engine::new(make_gladiator(), make_zombies(), field.clone());
     let ac = RealAnimantionComponent::new(proto_ap.clone(), &engine);
-    let mut game_state = GameSession::new(engine, UserInputGenerator {}, ac, Replay::None);
+    let mut game_state = GameSession::new(
+        engine,
+        UserInputGenerator {},
+        ac,
+        Replay::None,
+        BoundTickLimiter::new(),
+        None,
+    );
 
     loop {
         match current_prog_state {
@@ -158,6 +165,8 @@ async fn main() {
                             UserInputGenerator {},
                             ac,
                             Replay::RecordTo(Vec::<u8>::new()),
+                            BoundTickLimiter::new(),
+                            None,
                         );
                         current_prog_state = ProgState::Play;
                     }
@@ -171,6 +180,8 @@ async fn main() {
                             UserInputGenerator {},
                             ac,
                             Replay::ReplayFrom((replay_buffer, 0)),
+                            BoundTickLimiter::new(),
+                            None,
                         );
                         current_prog_state = ProgState::Replay;
                     }
@@ -314,24 +325,99 @@ impl Replay {
     }
 }
 
-struct GameSession<I: InputGenerator, A: AnimantionComponent> {
+trait TickLimiter {
+    fn on_tick_start(&mut self);
+    fn should_tick(&mut self) -> bool;
+}
+
+struct BoundTickLimiter {
+    t_lag: Duration,
+    t_previous: Option<SystemTime>,
+}
+impl BoundTickLimiter {
+    fn new() -> Self {
+        return Self {
+            t_lag: Duration::new(0, 0),
+            t_previous: None,
+        };
+    }
+}
+impl TickLimiter for BoundTickLimiter {
+    fn on_tick_start(&mut self) {
+        let t_current = SystemTime::now();
+        let mut t_elapsed = Duration::new(0, 0);
+        if let Some(t_prev) = self.t_previous {
+            t_elapsed = t_current.duration_since(t_prev).unwrap_or_default();
+        }
+        self.t_previous = Some(t_current);
+        self.t_lag += t_elapsed;
+    }
+    fn should_tick(&mut self) -> bool {
+        let ret = self.t_lag >= TIME_PER_UPDATE;
+        if ret {
+            self.t_lag -= TIME_PER_UPDATE;
+        }
+        return ret;
+    }
+}
+
+struct TrainingTickLimiter {
+    should_tick_: bool,
+}
+impl TrainingTickLimiter {
+    fn new() -> Self {
+        return Self {
+            should_tick_: false,
+        };
+    }
+}
+impl TickLimiter for TrainingTickLimiter {
+    fn on_tick_start(&mut self) {
+        self.should_tick_ = true;
+    }
+    fn should_tick(&mut self) -> bool {
+        let res = self.should_tick_;
+        self.should_tick_ = false;
+        return res;
+    }
+}
+
+struct GameSession<I, A, T>
+where
+    I: InputGenerator,
+    A: AnimantionComponent,
+    T: TickLimiter,
+{
     engine: Engine,
     input_generator: I,
     replay: Replay,
     animation_component: A,
-    t_lag: Duration,
-    t_previous: Option<SystemTime>,
+    tick_limiter: T,
+
+    max_ticks: Option<u32>,
 }
 
-impl<I: InputGenerator, A: AnimantionComponent> GameSession<I, A> {
-    fn new(engine: Engine, input_generator: I, animation_component: A, replay: Replay) -> Self {
+impl<I, A, T> GameSession<I, A, T>
+where
+    I: InputGenerator,
+    A: AnimantionComponent,
+    T: TickLimiter,
+{
+    fn new(
+        engine: Engine,
+        input_generator: I,
+        animation_component: A,
+        replay: Replay,
+        tick_limiter: T,
+        max_ticks: Option<u32>,
+    ) -> Self {
         return Self {
             engine: engine,
             input_generator: input_generator,
             animation_component: animation_component,
             replay,
-            t_lag: Duration::new(0, 0),
-            t_previous: None,
+            tick_limiter,
+            max_ticks,
         };
     }
 
@@ -342,13 +428,7 @@ impl<I: InputGenerator, A: AnimantionComponent> GameSession<I, A> {
     }
 
     fn tick(&mut self) -> Option<PlayResult> {
-        let t_current = SystemTime::now();
-        let mut t_elapsed = Duration::new(0, 0);
-        if let Some(t_prev) = self.t_previous {
-            t_elapsed = t_current.duration_since(t_prev).unwrap_or_default();
-        }
-        self.t_previous = Some(t_current);
-        self.t_lag += t_elapsed;
+        self.tick_limiter.on_tick_start();
 
         let inputs = self.input_generator.get_inputs(&InputDecisionContext {
             hp: self.engine.gladiator.hp,
@@ -359,7 +439,7 @@ impl<I: InputGenerator, A: AnimantionComponent> GameSession<I, A> {
             closest_enemy_positions: self.engine.get_closest_zombies(10),
         });
 
-        loop {
+        while self.tick_limiter.should_tick() {
             match self.replay {
                 Replay::None => {
                     self.engine.process_inputs(&inputs);
@@ -374,14 +454,11 @@ impl<I: InputGenerator, A: AnimantionComponent> GameSession<I, A> {
                     self.engine = Engine::deserialize(&buff, cursor).unwrap();
                 }
             }
-
             self.animation_component.tick(&self.engine);
-
-            // TODO: fix this
-            if self.t_lag < TIME_PER_UPDATE {
-                break;
-            } else {
-                self.t_lag -= TIME_PER_UPDATE;
+            if let Some(max_ticks) = self.max_ticks {
+                if self.engine.global_tick > max_ticks {
+                    self.engine.end_game();
+                }
             }
         }
 
@@ -490,7 +567,7 @@ impl TrainingRoomState {
             20.0,
             BLACK,
         );
-        draw_graph(&self.last_rounds, 10.0, 110.0, 300.0, 250.0);
+        draw_graph(&self.last_rounds, 10.0, 150.0, 300.0, 250.0);
     }
 }
 
@@ -583,6 +660,8 @@ fn training_session_main_thread(
                         AIInputGenerator { network: n_c },
                         EmptyAnimationComponent {},
                         Replay::None,
+                        TrainingTickLimiter::new(),
+                        Some(5000),
                     );
                     return game_state.run_until_complete();
                 })

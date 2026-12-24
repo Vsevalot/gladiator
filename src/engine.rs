@@ -228,7 +228,7 @@ impl Engine {
         return self.score;
     }
 
-    fn end_game(&mut self) {
+    pub fn end_game(&mut self) {
         self.game_ended = true;
     }
 
