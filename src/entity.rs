@@ -249,53 +249,6 @@ impl Entity {
         self.position += self.speed;
         self.speed *= 0.3; // slowing down?...
     }
-
-    pub fn draw_status(&self, field: &Field) {
-        // HP
-        draw_rectangle(
-            self.position.x - self.radius * 0.5,
-            field.height - self.position.y - self.radius - 37.0,
-            self.radius,
-            10.0,
-            RED,
-        );
-        draw_rectangle(
-            self.position.x - self.radius * 0.5,
-            field.height - self.position.y - self.radius - 37.0,
-            self.radius * (self.hp / self.max_hp),
-            10.0,
-            GREEN,
-        );
-
-        let e_direction = self.radius * self.get_direction_vec() + self.position;
-        draw_line(
-            self.position.x,
-            field.height - self.position.y,
-            e_direction.x,
-            field.height - e_direction.y,
-            4.0,
-            BLACK,
-        );
-
-        let e_attack = self.get_attack_vec();
-        let mut weapon_color = RED;
-        if self.weapon.is_attacking() {
-            weapon_color = ORANGE;
-        }
-        if self.weapon.is_damaging() {
-            weapon_color = BLACK;
-        }
-        draw_circle(e_attack.x, field.height - e_attack.y, 5.0, weapon_color)
-    }
-
-    pub fn draw_hitbox(&self, field: &Field) {
-        draw_circle(
-            self.position.x,
-            field.height - self.position.y,
-            self.radius,
-            Color::new(0.0, 0.0, 0.0, 0.3),
-        );
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

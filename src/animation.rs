@@ -7,6 +7,7 @@ use std::{collections::HashMap, f32::consts::PI, rc::Rc};
 use crate::entity::FootstepTracker;
 
 use macroquad::prelude::*;
+use macroquad::ui::{hash, root_ui};
 
 const SPEED_TO_ANIMATE_WALK: f32 = 0.3;
 
@@ -171,7 +172,7 @@ pub async fn load_proto_animation_pack() -> ProtoAnimationPack {
 
 pub trait AnimantionComponent {
     fn tick(&mut self, engine: &Engine);
-    fn draw(&self, engine: &Engine);
+    fn draw(&mut self, engine: &Engine);
     fn reset(&mut self, engine: &Engine);
 }
 
@@ -179,6 +180,10 @@ pub struct RealAnimantionComponent {
     proto_animation_pack: ProtoAnimationPack,
     animations: AnimationPack,
     entities_positions: HashMap<u32, Vec2>,
+
+    show_entity_hitbox: bool,
+    show_entity_attack_point: bool,
+    show_entity_direction_vec: bool,
 }
 
 impl RealAnimantionComponent {
@@ -192,6 +197,9 @@ impl RealAnimantionComponent {
             proto_animation_pack: proto_animation_pack,
             animations: animations,
             entities_positions: entities_positions,
+            show_entity_hitbox: false,
+            show_entity_attack_point: false,
+            show_entity_direction_vec: false,
         };
     }
 
@@ -220,7 +228,7 @@ impl RealAnimantionComponent {
         }
     }
 
-    pub fn draw_all(&self, engine: &Engine) {
+    pub fn draw_all(&mut self, engine: &Engine) {
         clear_background(WHITE);
 
         for entity in engine.get_entities() {
@@ -236,8 +244,18 @@ impl RealAnimantionComponent {
         let walk_animation = self.animations.walk_animations.get(&entity.id).unwrap();
         let footstep_tracker = self.animations.footstep_trackers.get(&entity.id).unwrap();
 
-        entity.draw_status(field);
-        entity.draw_hitbox(field);
+        self.draw_entity_status(entity, field);
+
+        if self.show_entity_hitbox {
+            self.draw_entity_hitbox(entity, field);
+        }
+        if self.show_entity_attack_point {
+            self.draw_entity_attack_point(entity, field);
+        }
+        if self.show_entity_direction_vec {
+            self.draw_entity_direction_vec(entity, field);
+        }
+
         draw_steps(field, engine.global_tick, footstep_tracker);
 
         if entity.is_attacking() {
@@ -289,7 +307,58 @@ impl RealAnimantionComponent {
         }
     }
 
-    fn draw_interface(&self, engine: &Engine) {
+    pub fn draw_entity_status(&self, entity: &Entity, field: &Field) {
+        // HP
+        draw_rectangle(
+            entity.position.x - entity.radius * 0.5,
+            field.height - entity.position.y - entity.radius - 37.0,
+            entity.radius,
+            10.0,
+            RED,
+        );
+        draw_rectangle(
+            entity.position.x - entity.radius * 0.5,
+            field.height - entity.position.y - entity.radius - 37.0,
+            entity.radius * (entity.hp / entity.max_hp),
+            10.0,
+            GREEN,
+        );
+    }
+
+    pub fn draw_entity_hitbox(&self, entity: &Entity, field: &Field) {
+        draw_circle(
+            entity.position.x,
+            field.height - entity.position.y,
+            entity.radius,
+            Color::new(0.0, 0.0, 0.0, 0.3),
+        );
+    }
+
+    pub fn draw_entity_attack_point(&self, entity: &Entity, field: &Field) {
+        let e_attack = entity.get_attack_vec();
+        let mut weapon_color = RED;
+        if entity.weapon.is_attacking() {
+            weapon_color = ORANGE;
+        }
+        if entity.weapon.is_damaging() {
+            weapon_color = BLACK;
+        }
+        draw_circle(e_attack.x, field.height - e_attack.y, 5.0, weapon_color)
+    }
+
+    pub fn draw_entity_direction_vec(&self, entity: &Entity, field: &Field) {
+        let e_direction = entity.radius * entity.get_direction_vec() + entity.position;
+        draw_line(
+            entity.position.x,
+            field.height - entity.position.y,
+            e_direction.x,
+            field.height - e_direction.y,
+            4.0,
+            BLACK,
+        );
+    }
+
+    fn draw_interface(&mut self, engine: &Engine) {
         let hp = engine.gladiator.hp;
         let stamina = engine.gladiator.stamina;
         let score = engine.get_score();
@@ -305,6 +374,18 @@ impl RealAnimantionComponent {
         );
         draw_text(format!("FPS: {}", get_fps()), 20.0, 60.0, 20.0, BLACK);
         draw_text(format!("Score: {}", score), 20.0, 75.0, 20.0, BLACK);
+
+        root_ui().checkbox(hash!(), "Show hitboxes", &mut self.show_entity_hitbox);
+        root_ui().checkbox(
+            hash!(),
+            "Show attack points",
+            &mut self.show_entity_attack_point,
+        );
+        root_ui().checkbox(
+            hash!(),
+            "Show direction vec",
+            &mut self.show_entity_direction_vec,
+        );
     }
 }
 
@@ -351,7 +432,7 @@ impl AnimantionComponent for RealAnimantionComponent {
         }
     }
 
-    fn draw(&self, engine: &Engine) {
+    fn draw(&mut self, engine: &Engine) {
         self.draw_all(engine);
     }
     fn reset(&mut self, engine: &Engine) {
@@ -362,6 +443,6 @@ impl AnimantionComponent for RealAnimantionComponent {
 pub struct EmptyAnimationComponent {}
 impl AnimantionComponent for EmptyAnimationComponent {
     fn tick(&mut self, _: &Engine) {}
-    fn draw(&self, _: &Engine) {}
+    fn draw(&mut self, _: &Engine) {}
     fn reset(&mut self, _: &Engine) {}
 }
