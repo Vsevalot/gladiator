@@ -23,16 +23,15 @@ use macroquad::ui::{hash, root_ui, Skin};
 const TIME_PER_UPDATE: Duration = Duration::from_millis(10);
 const LAST_RENDERED_ROUNDS: usize = 50;
 
-use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
 
 use crate::animation::{
-    animations_tick, init_animations, load_proto_animation_pack, AnimationPack, ProtoAnimationPack,
+    load_proto_animation_pack, AnimantionComponent, EmptyAnimationComponent,
+    RealAnimantionComponent,
 };
 use crate::n_network::Network;
 use crate::{
     ai::AIInputGenerator,
-    animation::draw_all,
     input_generator::{InputDecisionContext, InputGenerator},
     serialization::{MyDeserialize, MySerialize},
 };
@@ -45,7 +44,7 @@ fn window_conf() -> Conf {
         window_title: "Gladiator AI brbrbr".to_owned(),
         window_width: FIELD_W as i32,
         window_height: FIELD_H as i32,
-        window_resizable: false, // optional: prevent the user from resizing
+        window_resizable: false,
         ..Default::default()
     }
 }
@@ -73,11 +72,10 @@ impl MyDeserialize for Field {
 }
 
 fn make_gladiator() -> Entity {
-    return Entity::make_gladiator(Vec2 { x: 250.0, y: 200.0 });
-    // return Entity::make_gladiator(Vec2 {
-    //     x: random_range(10.0..1000.0),
-    //     y: random_range(10.0..600.0),
-    // });
+    return Entity::make_gladiator(Vec2 {
+        x: random_range(10.0..1000.0),
+        y: random_range(10.0..600.0),
+    });
 }
 
 fn make_zombies() -> Vec<Entity> {
@@ -282,64 +280,6 @@ async fn main() {
         root_ui().pop_skin();
         next_frame().await;
     }
-}
-
-trait AnimantionComponent {
-    fn tick(&mut self, engine: &Engine);
-    fn draw(&mut self, engine: &Engine);
-    fn reset(&mut self, engine: &Engine);
-}
-
-struct RealAnimantionComponent {
-    proto_animation_pack: ProtoAnimationPack,
-    animations: AnimationPack,
-    entities_positions: HashMap<u32, Vec2>,
-}
-
-impl RealAnimantionComponent {
-    fn new(proto_animation_pack: ProtoAnimationPack, engine: &Engine) -> Self {
-        let animations = init_animations(&engine, &proto_animation_pack);
-        let mut entities_positions = HashMap::<u32, Vec2>::new();
-        for entity in engine.get_entities() {
-            entities_positions.insert(entity.id, entity.position);
-        }
-        return Self {
-            proto_animation_pack: proto_animation_pack,
-            animations: animations,
-            entities_positions: entities_positions,
-        };
-    }
-}
-
-impl AnimantionComponent for RealAnimantionComponent {
-    fn tick(&mut self, engine: &Engine) {
-        animations_tick(&mut self.animations, engine);
-    }
-
-    fn draw(&mut self, engine: &Engine) {
-        draw_all(engine, &mut self.animations);
-
-        for (id, previous_position) in self.entities_positions.iter_mut() {
-            let footstep_tracker = self.animations.footstep_trackers.get_mut(id).unwrap();
-            let entity = engine.get_entity(*id);
-
-            if let Some(ref e) = entity {
-                let distance_travelled = (e.position - *previous_position).length();
-                footstep_tracker.add_movement(distance_travelled, e.position, e.direction_angle);
-                *previous_position = e.position;
-            }
-        }
-    }
-    fn reset(&mut self, engine: &Engine) {
-        self.animations = init_animations(engine, &self.proto_animation_pack);
-    }
-}
-
-struct EmptyAnimationComponent {}
-impl AnimantionComponent for EmptyAnimationComponent {
-    fn tick(&mut self, _: &Engine) {}
-    fn draw(&mut self, _: &Engine) {}
-    fn reset(&mut self, _: &Engine) {}
 }
 
 struct PlayResult {

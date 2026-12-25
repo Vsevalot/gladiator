@@ -106,150 +106,6 @@ pub fn init_animations(
     };
 }
 
-pub fn animations_tick(animations: &mut AnimationPack, engine: &Engine) {
-    for entity in engine.get_entities() {
-        if entity.is_attacking() {
-            let attack_animation = animations.attack_animations.get_mut(&entity.id).unwrap();
-            attack_animation.tick();
-        }
-
-        if entity.speed.length() >= SPEED_TO_ANIMATE_WALK {
-            let walk_animation = animations.walk_animations.get_mut(&entity.id).unwrap();
-            walk_animation.tick();
-        }
-
-        let footstep_tracker = animations.footstep_trackers.get_mut(&entity.id).unwrap();
-        footstep_tracker.tick(engine.global_tick);
-    }
-}
-
-fn draw_interface(hp: f32, stamina: f32, score: f32) {
-    draw_rectangle(10.0, 10.0, 300.0, 100.0, GRAY);
-    draw_text(format!("HP: {}", hp), 20.0, 30.0, 20.0, BLACK);
-    draw_text(format!("Stamina: {}", stamina), 20.0, 45.0, 20.0, BLACK);
-    draw_text(
-        format!("Frame time: {}ms", get_frame_time() * 1000.0),
-        20.0,
-        90.0,
-        20.0,
-        BLACK,
-    );
-    draw_text(format!("FPS: {}", get_fps()), 20.0, 60.0, 20.0, BLACK);
-    draw_text(format!("Score: {}", score), 20.0, 75.0, 20.0, BLACK);
-}
-
-pub fn draw_all(engine: &Engine, animations: &mut AnimationPack) {
-    clear_background(WHITE);
-
-    for entity in engine.get_entities() {
-        let attack_animation = animations.attack_animations.get_mut(&entity.id).unwrap();
-        let walk_animation = animations.walk_animations.get_mut(&entity.id).unwrap();
-        let footstep_tracker = animations.footstep_trackers.get_mut(&entity.id).unwrap();
-        draw_entity(
-            entity,
-            &engine.field,
-            engine.global_tick,
-            attack_animation,
-            walk_animation,
-            footstep_tracker,
-        );
-    }
-
-    draw_interface(
-        engine.gladiator.hp,
-        engine.gladiator.stamina,
-        engine.get_score(),
-    );
-}
-
-fn draw_entity(
-    entity: &Entity,
-    field: &Field,
-    global_tick: u32,
-    attack_animation: &mut Animation,
-    walk_animation: &mut Animation,
-    footstep_tracker: &mut FootstepTracker,
-) {
-    entity.draw_status(field);
-    entity.draw_hitbox(field);
-    draw_steps(field, global_tick, footstep_tracker);
-
-    if entity.is_attacking() {
-        let texture_sector = attack_animation.get_frame();
-        let mut frame = attack_animation.get_frame();
-        frame.scale(2.0, 2.0);
-        draw_texture_ex(
-            attack_animation.get_texture(),
-            entity.position.x - frame.h / 2.0,
-            field.height - (entity.position.y + frame.h / 2.0),
-            WHITE,
-            DrawTextureParams {
-                dest_size: Some(Vec2 {
-                    x: frame.h,
-                    y: frame.h,
-                }),
-                rotation: -entity.direction_angle + PI / 2.0,
-                source: Some(texture_sector),
-                flip_x: false,
-                flip_y: false,
-                pivot: None,
-            },
-        );
-    } else {
-        let texture_sector = walk_animation.get_frame();
-        let mut frame = walk_animation.get_frame();
-        frame.scale(2.0, 2.0);
-        draw_texture_ex(
-            walk_animation.get_texture(),
-            entity.position.x - frame.h / 2.0,
-            field.height - (entity.position.y + frame.h / 2.0),
-            WHITE,
-            DrawTextureParams {
-                dest_size: Some(Vec2 {
-                    x: frame.h,
-                    y: frame.h,
-                }),
-                rotation: -entity.direction_angle + PI / 2.0,
-                source: Some(texture_sector),
-                flip_x: false,
-                flip_y: false,
-                pivot: None,
-            },
-        );
-
-        if entity.speed.length() < SPEED_TO_ANIMATE_WALK {
-            return;
-        }
-    }
-}
-
-fn draw_steps(field: &Field, global_tick: u32, footstep_tracker: &mut FootstepTracker) {
-    for step in footstep_tracker.footsteps.iter() {
-        draw_texture_ex(
-            &step.texture,
-            step.position.x - step.texture.width() / 2.0,
-            field.height - (step.position.y + step.texture.height() / 2.0),
-            Color {
-                r: (1.0),
-                g: (1.0),
-                b: (1.0),
-                a: (1.0
-                    - (global_tick.saturating_sub(step.created_at_tick)) as f32
-                        / footstep_tracker.footstep_lifetime as f32)
-                    - 0.5,
-            },
-            DrawTextureParams {
-                dest_size: None,
-                rotation: -step.direction_angle + PI / 2.0,
-                source: None,
-                flip_x: step.should_mirror,
-                flip_y: false,
-                pivot: None,
-            },
-        );
-    }
-}
-
 pub async fn load_proto_animation_pack() -> ProtoAnimationPack {
     let gladiator_walk_texture = Rc::new(
         load_texture("assets/textures/real/gladiator_walking.png")
@@ -311,4 +167,201 @@ pub async fn load_proto_animation_pack() -> ProtoAnimationPack {
             frames: zombie_vec,
         },
     };
+}
+
+pub trait AnimantionComponent {
+    fn tick(&mut self, engine: &Engine);
+    fn draw(&self, engine: &Engine);
+    fn reset(&mut self, engine: &Engine);
+}
+
+pub struct RealAnimantionComponent {
+    proto_animation_pack: ProtoAnimationPack,
+    animations: AnimationPack,
+    entities_positions: HashMap<u32, Vec2>,
+}
+
+impl RealAnimantionComponent {
+    pub fn new(proto_animation_pack: ProtoAnimationPack, engine: &Engine) -> Self {
+        let animations = init_animations(&engine, &proto_animation_pack);
+        let mut entities_positions = HashMap::<u32, Vec2>::new();
+        for entity in engine.get_entities() {
+            entities_positions.insert(entity.id, entity.position);
+        }
+        return Self {
+            proto_animation_pack: proto_animation_pack,
+            animations: animations,
+            entities_positions: entities_positions,
+        };
+    }
+
+    pub fn animations_tick(&mut self, engine: &Engine) {
+        for entity in engine.get_entities() {
+            if entity.is_attacking() {
+                let attack_animation = self
+                    .animations
+                    .attack_animations
+                    .get_mut(&entity.id)
+                    .unwrap();
+                attack_animation.tick();
+            }
+
+            if entity.speed.length() >= SPEED_TO_ANIMATE_WALK {
+                let walk_animation = self.animations.walk_animations.get_mut(&entity.id).unwrap();
+                walk_animation.tick();
+            }
+
+            let footstep_tracker = self
+                .animations
+                .footstep_trackers
+                .get_mut(&entity.id)
+                .unwrap();
+            footstep_tracker.tick(engine.global_tick);
+        }
+    }
+
+    pub fn draw_all(&self, engine: &Engine) {
+        clear_background(WHITE);
+
+        for entity in engine.get_entities() {
+            self.draw_entity(entity, engine);
+        }
+
+        self.draw_interface(engine);
+    }
+
+    fn draw_entity(&self, entity: &Entity, engine: &Engine) {
+        let field = &engine.field;
+        let attack_animation = self.animations.attack_animations.get(&entity.id).unwrap();
+        let walk_animation = self.animations.walk_animations.get(&entity.id).unwrap();
+        let footstep_tracker = self.animations.footstep_trackers.get(&entity.id).unwrap();
+
+        entity.draw_status(field);
+        entity.draw_hitbox(field);
+        draw_steps(field, engine.global_tick, footstep_tracker);
+
+        if entity.is_attacking() {
+            let texture_sector = attack_animation.get_frame();
+            let mut frame = attack_animation.get_frame();
+            frame.scale(2.0, 2.0);
+            draw_texture_ex(
+                attack_animation.get_texture(),
+                entity.position.x - frame.h / 2.0,
+                field.height - (entity.position.y + frame.h / 2.0),
+                WHITE,
+                DrawTextureParams {
+                    dest_size: Some(Vec2 {
+                        x: frame.h,
+                        y: frame.h,
+                    }),
+                    rotation: -entity.direction_angle + PI / 2.0,
+                    source: Some(texture_sector),
+                    flip_x: false,
+                    flip_y: false,
+                    pivot: None,
+                },
+            );
+        } else {
+            let texture_sector = walk_animation.get_frame();
+            let mut frame = walk_animation.get_frame();
+            frame.scale(2.0, 2.0);
+            draw_texture_ex(
+                walk_animation.get_texture(),
+                entity.position.x - frame.h / 2.0,
+                field.height - (entity.position.y + frame.h / 2.0),
+                WHITE,
+                DrawTextureParams {
+                    dest_size: Some(Vec2 {
+                        x: frame.h,
+                        y: frame.h,
+                    }),
+                    rotation: -entity.direction_angle + PI / 2.0,
+                    source: Some(texture_sector),
+                    flip_x: false,
+                    flip_y: false,
+                    pivot: None,
+                },
+            );
+
+            if entity.speed.length() < SPEED_TO_ANIMATE_WALK {
+                return;
+            }
+        }
+    }
+
+    fn draw_interface(&self, engine: &Engine) {
+        let hp = engine.gladiator.hp;
+        let stamina = engine.gladiator.stamina;
+        let score = engine.get_score();
+        draw_rectangle(10.0, 10.0, 300.0, 100.0, GRAY);
+        draw_text(format!("HP: {}", hp), 20.0, 30.0, 20.0, BLACK);
+        draw_text(format!("Stamina: {}", stamina), 20.0, 45.0, 20.0, BLACK);
+        draw_text(
+            format!("Frame time: {}ms", get_frame_time() * 1000.0),
+            20.0,
+            90.0,
+            20.0,
+            BLACK,
+        );
+        draw_text(format!("FPS: {}", get_fps()), 20.0, 60.0, 20.0, BLACK);
+        draw_text(format!("Score: {}", score), 20.0, 75.0, 20.0, BLACK);
+    }
+}
+
+fn draw_steps(field: &Field, global_tick: u32, footstep_tracker: &FootstepTracker) {
+    for step in footstep_tracker.footsteps.iter() {
+        draw_texture_ex(
+            &step.texture,
+            step.position.x - step.texture.width() / 2.0,
+            field.height - (step.position.y + step.texture.height() / 2.0),
+            Color {
+                r: (1.0),
+                g: (1.0),
+                b: (1.0),
+                a: (1.0
+                    - (global_tick.saturating_sub(step.created_at_tick)) as f32
+                        / footstep_tracker.footstep_lifetime as f32)
+                    - 0.5,
+            },
+            DrawTextureParams {
+                dest_size: None,
+                rotation: -step.direction_angle + PI / 2.0,
+                source: None,
+                flip_x: step.should_mirror,
+                flip_y: false,
+                pivot: None,
+            },
+        );
+    }
+}
+
+impl AnimantionComponent for RealAnimantionComponent {
+    fn tick(&mut self, engine: &Engine) {
+        self.animations_tick(engine);
+
+        for (id, previous_position) in self.entities_positions.iter_mut() {
+            let footstep_tracker = self.animations.footstep_trackers.get_mut(id).unwrap();
+            let entity = engine.get_entity(*id);
+
+            if let Some(ref e) = entity {
+                let distance_travelled = (e.position - *previous_position).length();
+                footstep_tracker.add_movement(distance_travelled, e.position, e.direction_angle);
+                *previous_position = e.position;
+            }
+        }
+    }
+
+    fn draw(&self, engine: &Engine) {
+        self.draw_all(engine);
+    }
+    fn reset(&mut self, engine: &Engine) {
+        self.animations = init_animations(engine, &self.proto_animation_pack);
+    }
+}
+
+pub struct EmptyAnimationComponent {}
+impl AnimantionComponent for EmptyAnimationComponent {
+    fn tick(&mut self, _: &Engine) {}
+    fn draw(&self, _: &Engine) {}
+    fn reset(&mut self, _: &Engine) {}
 }
